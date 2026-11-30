@@ -98,7 +98,7 @@ def bot_detail(root: str, name: str, bars: int = 150) -> dict:
         out["sell_count"] = [int(s) for s in (sells or [])]
         out["signal"] = [1 if b >= need else -1 if s >= need else 0 for b, s in zip(out["buy_count"], out["sell_count"])]
     for e in read_events(os.path.join(d, "events.jsonl")):
-        if e.get("type") in ("signal", "paper_close", "close", "skip", "ai_review", "news_block"):
+        if e.get("type") in ("signal", "paper_close", "close", "skip", "ai_review", "news_block", "lock"):
             out["events"].append({k: _num(v) for k, v in e.items() if k != "votes"})
     out["events"] = out["events"][-60:]
     return out

@@ -35,13 +35,15 @@ class Mt5Bot:
     def __init__(self, mt5, symbol="XAUUSD", timeframe="H1", committee=None, risk_pct=0.01,
                  sl_atr=1.5, tp_atr=3.0, max_daily_loss_pct=0.03, magic=26001, dry_run=True,
                  bars=500, deviation=30, news=None, htf_min=0, htf_tf="H4", htf_agents=None, fixed_lots=None, max_risk_pct=0.10,
-                 server_utc_offset_hours=None, clock=time.time, logdir=None, describe=None, ai_review=None):
+                 server_utc_offset_hours=None, clock=time.time, logdir=None, describe=None, ai_review=None,
+                 lock_usd=0.0):
         self.mt5, self.symbol, self.dry_run = mt5, symbol, dry_run
         self.tf = getattr(mt5, f"TIMEFRAME_{timeframe}")
         self.committee = committee or Committee()
         self.risk_pct, self.sl_atr, self.tp_atr = risk_pct, sl_atr, tp_atr
         self.max_daily_loss_pct, self.magic, self.bars, self.deviation = max_daily_loss_pct, magic, bars, deviation
         self.last_bar, self.news = None, news
+        self.lock_usd = float(lock_usd or 0)    # once a position is up this many USD, move its stop to lock that profit
         self.ai_review = ai_review              # optional AiReviewer: shadow (log only) or veto-only; fails open
         self.htf_min, self.htf_tf, self.htf_agents = htf_min, htf_tf, htf_agents
         self.fixed_lots, self.max_risk_pct = fixed_lots, max_risk_pct
@@ -143,6 +145,55 @@ class Mt5Bot:
         bal = self.mt5.account_info().balance
         return pnl <= -self.max_daily_loss_pct * bal
 
+    # ---- profit lock -------------------------------------------------------
+    def lock_level(self, buy: bool, entry: float, lots: float, sl: float, info, tick):
+        """New stop price that locks +lock_usd, or None (not reached yet, already locked, or too close for the broker)."""
+        if not self.lock_usd or lots <= 0:
+            return None
+        usd_per_price = lots * info.trade_tick_value / info.trade_tick_size
+        d = 1 if buy else -1
+        now = tick.bid if buy else tick.ask                       # the price the position would close at
+        if d * (now - entry) * usd_per_price < self.lock_usd:
+            return None
+        lock = round(entry + d * self.lock_usd / usd_per_price, info.digits)
+        if sl and d * (sl - lock) >= 0:
+            return None                                           # stop already at or beyond the lock
+        if d * (now - lock) <= info.trade_stops_level * info.point:
+            return None                                           # broker minimum distance: try again next poll
+        return lock
+
+    def lock_profit(self):
+        if not self.lock_usd:
+            return
+        m = self.mt5
+        info, tick = m.symbol_info(self.symbol), m.symbol_info_tick(self.symbol)
+        if info is None or tick is None:
+            return
+        if self.paper is not None and self.paper.open:
+            p = self.paper.open
+            lock = self.lock_level(p["dir"] == "BUY", p["entry"], p["lots"], p["sl"], info, tick)
+            if lock is not None:
+                p["sl"], p["locked"] = lock, True
+                self.paper.open_position(p, self.paper.state["last_checked"])
+                log.info("PAPER profit lock: stop moved to %s (+$%.0f)", lock, self.lock_usd)
+                if self.events:
+                    self.events.append(type="lock", mode="dry", dir=p["dir"], entry=p["entry"], sl=lock, usd=self.lock_usd)
+        for pos in m.positions_get(symbol=self.symbol) or []:
+            if pos.magic != self.magic:
+                continue
+            buy = pos.type == m.POSITION_TYPE_BUY
+            lock = self.lock_level(buy, pos.price_open, pos.volume, pos.sl, info, tick)
+            if lock is None:
+                continue
+            res = m.order_send({"action": m.TRADE_ACTION_SLTP, "position": pos.ticket, "symbol": self.symbol,
+                                "sl": lock, "tp": pos.tp, "magic": self.magic})
+            ok = res is not None and res.retcode == m.TRADE_RETCODE_DONE
+            log.info("Profit lock %s: ticket %s stop %s -> %s (+$%.0f)%s", "done" if ok else "FAILED", pos.ticket,
+                     pos.sl, lock, self.lock_usd, "" if ok else f" {res}")
+            if self.events:
+                self.events.append(type="lock", mode="live", ticket=pos.ticket, dir="BUY" if buy else "SELL",
+                                   entry=pos.price_open, sl=lock, usd=self.lock_usd, ok=ok)
+
     # ---- trading -----------------------------------------------------------
     def _apply_overrides(self):
         """Pick up portal edits (logs/settings.json): startup values + validated overrides. Never trust the file."""
@@ -205,6 +256,10 @@ class Mt5Bot:
         """Run one decision cycle (records events for the portal). Returns a short status string."""
         self._fresh = None
         self._apply_overrides()
+        try:
+            self.lock_profit()                  # every poll (~15 s), not only on new candles
+        except Exception:  # noqa: BLE001 - never let this stop the bot
+            log.exception("profit lock check failed (will retry)")
         status = self._step()
         if self.events and status != "waiting for new candle":
             if self._fresh:

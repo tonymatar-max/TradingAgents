@@ -39,7 +39,7 @@ function Get-Bots($l) {
         $on = if ($l.enabled.ContainsKey($b.name)) { $l.enabled[$b.name] } else { [bool]$b.enabled }
         $b | Add-Member -NotePropertyName on -NotePropertyValue $on -Force
     }
-    return @{ threshold = $cfg.threshold; risk = $cfg.risk; bots = $all }
+    return @{ threshold = $cfg.threshold; risk = $cfg.risk; lock_usd = $(if ($null -ne $cfg.lock_usd) { $cfg.lock_usd } else { 0 }); bots = $all }
 }
 
 function Write-Launcher($name, $logdir, $cmd) {
@@ -109,7 +109,7 @@ function Set-SvcState($name, $enabled) {
 function Install-Bot($b, $cfg, $py, $live) {
     $logdir = Join-Path $Root $b.logdir
     $flags = "--symbol $($b.symbol) --timeframe H1 --threshold $($cfg.threshold) --sl-atr $($b.sl_atr) --tp-atr $($b.tp_atr) " +
-             "--risk $($cfg.risk) --magic $($b.magic) --logdir `"$logdir`" --log-file `"$logdir\bot.log`"" + $(if ($live) { " --live-orders" } else { "" })
+             "--risk $($cfg.risk) --lock-profit $($cfg.lock_usd) --magic $($b.magic) --logdir `"$logdir`" --log-file `"$logdir\bot.log`"" + $(if ($live) { " --live-orders" } else { "" })
     $launcher = Write-Launcher $b.name $logdir "& `"$py`" -m xauusd_agents mt5 $flags"
     Register-Svc $b.name $launcher $b.on $true
 }

@@ -78,7 +78,7 @@ class PaperBook:
             if hit_sl or hit_tp:
                 exit_px = pos["sl"] if hit_sl else pos["tp"]
                 pnl = d * (exit_px - pos["entry"]) / info.trade_tick_size * info.trade_tick_value * pos["lots"]
-                closed.append({**pos, "exit": exit_px, "reason": "SL" if hit_sl else "TP",
+                closed.append({**pos, "exit": exit_px, "reason": ("LOCK" if pos.get("locked") else "SL") if hit_sl else "TP",
                                "pnl": round(pnl, 2), "closed_bar": ts})
                 self.state["open"] = None
                 break

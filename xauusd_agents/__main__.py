@@ -38,6 +38,7 @@ def main():
                    help="mt5: AI second opinion before an entry. shadow = log only (start here), veto = a VETO blocks the trade. Fails open. Key from env AI_REVIEW_API_KEY")
     p.add_argument("--ai-url", default="http://127.0.0.1:3001/v1", help="OpenAI-compatible base URL for --ai-review")
     p.add_argument("--ai-model", default="auto", help="model id for --ai-review")
+    p.add_argument("--lock-profit", type=float, default=0.0, help="mt5: once a position is up this many USD, move its stop to lock that profit (target unchanged; 0 = off)")
     p.add_argument("--root", default=".", help="coach: folder that holds bots.json and the bots' log folders")
     p.add_argument("--no-download", action="store_true", help="coach: do not refresh history from MT5, use saved CSVs")
     p.add_argument("--magic", type=int, default=26001, help="mt5: order tag; use a different one per bot when running several")
@@ -343,8 +344,8 @@ def main():
                sl_atr=a.sl_atr, tp_atr=a.tp_atr, magic=a.magic,
                htf_min=a.htf_min, htf_tf=a.htf_tf, server_utc_offset_hours=a.server_utc_offset, logdir=a.logdir,
                describe={"timeframe": a.timeframe, "threshold": a.threshold, "sl_atr": a.sl_atr, "tp_atr": a.tp_atr,
-                         "htf_min": a.htf_min, "news": bool(a.news), "ai_review": a.ai_review, "lots": a.lots, "risk": a.risk, "magic": a.magic},
-               fixed_lots=a.lots, max_risk_pct=0.10 if a.max_risk is None else a.max_risk, dry_run=not a.live_orders).run()
+                         "htf_min": a.htf_min, "news": bool(a.news), "ai_review": a.ai_review, "lots": a.lots, "risk": a.risk, "magic": a.magic, "lock_usd": a.lock_profit},
+               fixed_lots=a.lots, max_risk_pct=0.10 if a.max_risk is None else a.max_risk, dry_run=not a.live_orders, lock_usd=a.lock_profit).run()
         return
 
     df = synthetic_xauusd() if a.cmd == "demo" else load_csv(a.csv)

@@ -130,3 +130,69 @@ class TestFixedLotsBot(unittest.TestCase):
     def test_cap_off_with_zero(self):
         m = FakeMT5(); b = bot(m, dry=False); b.fixed_lots = 0.1; b.max_risk_pct = 0; b.connect()
         self.assertTrue(b.step().startswith("PLACED"))
+
+
+class ProfitLock(unittest.TestCase):
+    """--lock-profit 20: once a position is up $20, its stop moves to lock +$20; the target stays."""
+
+    def setUp(self):
+        FakeMT5.TRADE_ACTION_SLTP, FakeMT5.POSITION_TYPE_BUY = 6, 0
+
+    def lock_bot(self, m):
+        b = bot(m, dry=False, buys=0)            # no new signals: only the lock logic acts
+        b.lock_usd = 20.0
+        return b
+
+    def test_live_buy_locks_once_up_20(self):
+        # INFO: $1 per 0.01 per lot => 0.10 lot earns $10 per 1.00 of price. Entry 1997 -> bid 2000 = +$30.
+        p = NS(magic=26001, type=0, price_open=1997.0, volume=0.10, sl=1990.0, tp=2010.0, ticket=7)
+        m = FakeMT5(positions=[p]); b = self.lock_bot(m)
+        b.lock_profit()
+        self.assertEqual(m.sent, [{"action": 6, "position": 7, "symbol": "XAUUSD", "sl": 1999.0, "tp": 2010.0, "magic": 26001}])
+        p.sl = 1999.0; m.sent.clear()
+        b.lock_profit()
+        self.assertEqual(m.sent, [])             # already locked: nothing sent again
+
+    def test_not_yet_up_20_or_other_magic(self):
+        m = FakeMT5(positions=[NS(magic=26001, type=0, price_open=1998.5, volume=0.10, sl=1990.0, tp=2010.0, ticket=1),
+                               NS(magic=999, type=0, price_open=1990.0, volume=1.0, sl=0, tp=0, ticket=2)])
+        self.lock_bot(m).lock_profit()
+        self.assertEqual(m.sent, [])             # +$15 only; the other magic is not ours
+
+    def test_sell_side(self):
+        # sell at 2003.2, ask 2000.2 => +$30 at 0.10 lot; lock = 2003.2 - 2.0 = 2001.2
+        m = FakeMT5(positions=[NS(magic=26001, type=1, price_open=2003.2, volume=0.10, sl=2010.0, tp=1990.0, ticket=3)])
+        self.lock_bot(m).lock_profit()
+        self.assertEqual(m.sent[0]["sl"], 2001.2)
+
+    def test_off_by_default(self):
+        m = FakeMT5(positions=[NS(magic=26001, type=0, price_open=1990.0, volume=1.0, sl=1980.0, tp=2010.0, ticket=1)])
+        bot(m, dry=False, buys=0).lock_profit()
+        self.assertEqual(m.sent, [])
+
+    def test_paper_position_locks_and_closes_as_lock(self):
+        import tempfile
+        from xauusd_agents.events import PaperBook
+        m = FakeMT5(); b = self.lock_bot(m)
+        b.paper = PaperBook(tempfile.mkdtemp(), 10000)
+        b.paper.open_position({"dir": "BUY", "lots": 0.10, "entry": 1997.0, "sl": 1990.0, "tp": 2010.0}, "2000-01-01 00:00:00")
+        b.lock_profit()
+        self.assertEqual((b.paper.open["sl"], b.paper.open["locked"]), (1999.0, True))
+        import pandas as pd
+        bar = pd.DataFrame({"open": [2000.0], "high": [2001.0], "low": [1998.0], "close": [1998.5]},
+                           index=[pd.Timestamp("2000-01-01 01:00")])
+        c = b.paper.update(bar, INFO)[0]
+        self.assertEqual((c["reason"], c["pnl"]), ("LOCK", 20.0))
+
+    def test_cli_flag_reaches_the_bot(self):
+        import sys
+        from unittest import mock
+        from xauusd_agents import __main__ as cli
+        seen = {}
+        class Spy:
+            def __init__(self, *a, **k): seen.update(k)
+            def run(self): pass
+        with mock.patch.dict(sys.modules, {"MetaTrader5": FakeMT5()}), mock.patch("xauusd_agents.mt5_bot.Mt5Bot", Spy), \
+                mock.patch.object(sys, "argv", ["x", "mt5", "--lock-profit", "20", "--logdir", __import__("tempfile").mkdtemp()]):
+            cli.main()
+        self.assertEqual(seen["lock_usd"], 20.0)

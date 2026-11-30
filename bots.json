@@ -2,6 +2,7 @@
   "_readme": "Committee bots (9 of 10 agents must agree). Switch one with: powershell -ExecutionPolicy Bypass -File scripts\\toggle_bot.ps1 -Name GBPUSD -Off  (or -On). 'evidence' = earlier H1 backtest with Exness costs, profit factor train / test (above 1 = profitable). DEMO only.",
   "risk": 0.01,
   "threshold": 0.9,
+  "lock_usd": 20,
   "bots": [
     {"name": "USTEC",  "symbol": "USTEC",  "sl_atr": 1.5, "tp_atr": 2.0, "magic": 26005, "logdir": "logs_ustec",   "enabled": true,  "evidence": "PF 1.15 / 1.20, passed both halves"},
     {"name": "GoldV2", "symbol": "XAUUSD", "sl_atr": 1.0, "tp_atr": 3.0, "magic": 26006, "logdir": "logs_gold_v2", "enabled": true,  "evidence": "PF 1.62 / 1.02, weak since July"},
