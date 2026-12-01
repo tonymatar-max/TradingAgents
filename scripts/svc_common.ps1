@@ -88,6 +88,9 @@ function Register-Svc($name, $launcher, $enabled, $delay) {
         -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -RestartCount 99 -RestartInterval (New-TimeSpan -Minutes 1)
     $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
     if ($delay) { $trigger.Delay = "PT1M" }     # give MT5 a minute to log in
+    # A running launcher loop keeps the command it read at start: stop it (and its bot) so the new flags take effect.
+    Stop-ScheduledTask -TaskName "Svc-$name" -ErrorAction SilentlyContinue
+    Stop-SvcProcesses $name
     Register-ScheduledTask -TaskName "Svc-$name" -Principal $principal -Settings $settings -Trigger $trigger -Force `
         -Action (New-ScheduledTaskAction -Execute "wscript.exe" -WorkingDirectory $Root `
             -Argument "`"$(Write-HiddenRunner)`" `"$launcher`"") | Out-Null
