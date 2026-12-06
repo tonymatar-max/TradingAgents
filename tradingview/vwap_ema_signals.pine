@@ -1,0 +1,63 @@
+//@version=5
+// VWAP + 9 EMA stop-and-reverse: the same rule as the VwapM3 / VwapM5 bots (xauusd_agents/vwap_bot.py).
+//   BUY  when the 9 EMA is above the day's VWAP and the candle CLOSES above the EMA
+//   SELL when the 9 EMA is below the day's VWAP and the candle CLOSES below the EMA
+//   Hold until the opposite signal, then reverse. Safety stop 1.5 x ATR(14) from the entry. No take-profit.
+// Signals appear only on closed candles (no repainting). Use on gold M3 or M5.
+// Note: TradingView's VWAP resets at the exchange's session start and uses the chart's volume, so a few signals
+// can differ from the bot, which resets at the broker's midnight and uses MT5 tick volume.
+indicator("VWAP + 9 EMA Signals", overlay=true, max_labels_count=500)
+
+emaLen   = input.int(9, "EMA length", minval=1)
+atrLen   = input.int(14, "ATR length", minval=1)
+stopMult = input.float(1.5, "Safety stop (x ATR)", step=0.1)
+showStop = input.bool(true, "Show safety stop line")
+
+ema  = ta.ema(close, emaLen)
+vwap = ta.vwap(hlc3)
+atr  = ta.atr(atrLen)
+
+plot(ema,  "9 EMA", color.new(color.blue, 0), 2)
+plot(vwap, "VWAP",  color.new(color.orange, 0), 2)
+
+buyCond  = ema > vwap and close > ema
+sellCond = ema < vwap and close < ema
+
+var int   pos   = 0       // 1 long, -1 short, 0 flat (after a stop)
+var float stopL = na
+var float entry = na
+
+bool goLong   = false
+bool goShort  = false
+bool stopped  = false
+
+if barstate.isconfirmed
+    // safety stop first (the broker would have closed the trade inside this candle)
+    if pos == 1 and low <= stopL
+        stopped := true
+        pos := 0
+    else if pos == -1 and high >= stopL
+        stopped := true
+        pos := 0
+    // then the signal on the candle's close: enter, or reverse
+    if buyCond and pos != 1
+        goLong := true
+        pos   := 1
+        entry := close
+        stopL := close - stopMult * atr
+    else if sellCond and pos != -1
+        goShort := true
+        pos   := -1
+        entry := close
+        stopL := close + stopMult * atr
+
+plotshape(goLong,  "BUY",  shape.labelup,   location.belowbar, color.new(color.green, 0), text="BUY",  textcolor=color.white, size=size.tiny)
+plotshape(goShort, "SELL", shape.labeldown, location.abovebar, color.new(color.red, 0),   text="SELL", textcolor=color.white, size=size.tiny)
+plotshape(stopped and not goLong and not goShort, "Stopped out", shape.xcross, location.abovebar, color.new(color.gray, 0), size=size.tiny)
+plot(showStop and pos != 0 ? stopL : na, "Safety stop", pos == 1 ? color.new(color.green, 40) : color.new(color.red, 40), 1, plot.style_linebr)
+
+bgcolor(pos == 1 ? color.new(color.green, 93) : pos == -1 ? color.new(color.red, 93) : na, title="Position")
+
+alertcondition(goLong,  "VWAP+EMA BUY",  "VWAP + 9 EMA: BUY (close above EMA, EMA above VWAP)")
+alertcondition(goShort, "VWAP+EMA SELL", "VWAP + 9 EMA: SELL (close below EMA, EMA below VWAP)")
+alertcondition(stopped, "VWAP+EMA stopped out", "VWAP + 9 EMA: safety stop hit")
