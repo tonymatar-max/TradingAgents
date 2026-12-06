@@ -149,10 +149,12 @@ class VwapPaperBot:
         df = self.fetch()
         bar = df.index[-1]
         if bar == self.last_bar:
+            self._status(getattr(self, "_last_status", "waiting for new candle"))   # heartbeat for the portal
             return "waiting for new candle"
         self.last_bar = bar
         status = self._decide(df, bar, info, tick)
         self.events.append(type="candle", bar=str(bar), status=status, strategy="vwap_ema")
+        self._last_status = status
         self._status(status, df)
         return status
 
