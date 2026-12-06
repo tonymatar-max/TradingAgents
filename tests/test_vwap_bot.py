@@ -124,6 +124,25 @@ class PaperBot(unittest.TestCase):
         self.assertIn("market closed", bot.step())
         self.assertIsNone(bot.state["open"])
 
+    def test_portal_shows_vwap_signal(self):
+        sys.path.insert(0, os.path.join(ROOT, "agents_portal"))
+        import server
+        m = FakeMT5(list(np.linspace(2000, 2030, 200)) + [2030])
+        root = tempfile.mkdtemp()
+        try:
+            d = os.path.join(root, "logs_vwap_m3")
+            bot = vb.VwapPaperBot(m, logdir=d, clock=lambda: m.rows[-1][0] + 60)
+            bot.connect()
+            bot.step()
+            self.assertIn("logs_vwap_m3", server.find_bots(root))
+            out = server.bot_detail(root, "logs_vwap_m3")
+            self.assertEqual(out["bot"]["strategy"], "VWAP + 9 EMA stop-and-reverse")
+            self.assertEqual([a["name"] for a in out["agents"]], ["VWAP + 9 EMA stop-and-reverse"])
+            self.assertEqual(out["signal"][-1], 1)
+            self.assertEqual(out["buy_count"][-1], 10)
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+
     def test_cli_reaches_vwapbot(self):
         r = subprocess.run([sys.executable, "-m", "xauusd_agents", "vwapbot", "--help"], capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(r.returncode, 0, r.stderr)

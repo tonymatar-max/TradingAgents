@@ -189,7 +189,7 @@ class VwapPaperBot:
                 paper_open=self.state["open"], paper_start_balance=self.state["start_balance"])
             if df is not None:
                 tmp = os.path.join(self.dir, "live_candles.csv.tmp")
-                df[["open", "high", "low", "close"]].iloc[-500:].rename_axis("time").to_csv(tmp)
+                df[["open", "high", "low", "close", "tick_volume"]].iloc[-500:].rename_axis("time").to_csv(tmp)
                 os.replace(tmp, os.path.join(self.dir, "live_candles.csv"))
         except Exception:  # noqa: BLE001 - the portal is optional
             log.debug("could not write status", exc_info=True)

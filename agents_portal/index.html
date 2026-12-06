@@ -162,7 +162,7 @@ async function loadBots() {
   $("bots").innerHTML = bots.map(b => `
     <button class="bot ${b.id === sel ? "sel" : ""}" data-id="${b.id}">
       <div class="sym"><span class="dot" style="background:${b.running ? "var(--buy)" : "var(--sell)"}"></span>${b.symbol} <span class="muted" style="font-weight:400;font-size:12px">${b.timeframe || ""} · ${b.id}</span></div>
-      <div class="meta">${b.mode} · needs ${b.votes_needed}/10 · magic ${b.magic}</div>
+      <div class="meta">${b.mode} · ${b.strategy ? `risk ${100 * (b.risk || 0)}%` : `needs ${b.votes_needed}/10 · magic ${b.magic}`}</div>
       <div class="meta num">equity ${fmt(b.equity)} · ${b.running ? "updated " + ago(b.updated_age_s) + " ago" : "STOPPED (" + ago(b.updated_age_s) + ")"}</div>
     </button>`).join("") + (orb && orb.running ? `
     <button class="bot ${sel === "__orb" ? "sel" : ""}" data-id="__orb">

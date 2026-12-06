@@ -55,7 +55,7 @@ def bot_summary(root: str, name: str) -> dict:
             "paused": s.get("paused"), "balance": st.get("balance"), "equity": st.get("equity"),
             "last_bar": st.get("last_bar"), "last_status": st.get("last_status"), "paper_open": st.get("paper_open"),
             "bid": price.get("bid"), "ask": price.get("ask"), "updated_age_s": round(age),
-            "running": age < STALE_AFTER_S}
+            "running": age < STALE_AFTER_S, "strategy": s.get("strategy"), "risk": s.get("risk")}
 
 
 def read_events(path: str, limit: int = 3000) -> list[dict]:
@@ -81,7 +81,19 @@ def bot_detail(root: str, name: str, bars: int = 150) -> dict:
     summ = bot_summary(root, name)
     out = {"bot": summ, "agents": [], "candles": [], "events": []}
     csv = os.path.join(d, "live_candles.csv")
-    if os.path.isfile(csv):
+    if summ.get("strategy") and os.path.isfile(csv):         # a single-strategy paper bot (vwapbot): its own signal, no committee
+        import pandas as pd
+        from xauusd_agents.vwap_bot import signals
+        df = pd.read_csv(csv, parse_dates=["time"]).set_index("time")
+        tail = df.iloc[-bars:]
+        out["candles"] = [{"t": str(t), "o": r.open, "h": r.high, "l": r.low, "c": r.close} for t, r in tail.iterrows()]
+        v = (signals(df).iloc[-bars:].tolist() if "tick_volume" in df else [0] * len(tail))
+        out["agents"] = [{"name": summ["strategy"], "info": "EMA above VWAP and close above EMA = buy (mirror = sell)", "votes": v, "now": v[-1] if v else 0}]
+        out["buy_count"] = [10 if x == 1 else 0 for x in v]
+        out["sell_count"] = [10 if x == -1 else 0 for x in v]
+        out["signal"] = v
+        summ["votes_needed"] = 10
+    elif os.path.isfile(csv):
         df = load_csv(csv)
         agents = default_agents()
         table = {a.name: a.votes(df) for a in agents}
