@@ -66,6 +66,11 @@ foreach ($b in $cfg.bots) {
     Write-Host ("Svc-{0,-8}: {1,-3}  {2} 9/10, stop {3} ATR, target {4} ATR, magic {5}   ({6})" -f $b.name, $(if ($b.on) {"ON"} else {"off"}), $b.symbol, $b.sl_atr, $b.tp_atr, $b.magic, $b.evidence)
 }
 
+foreach ($b in $cfg.paper) {
+    Install-PaperBot $b $py
+    Write-Host ("Svc-{0,-8}: {1,-3}  {2} {3} PAPER ONLY (no orders), risk {4}%   ({5})" -f $b.name, $(if ($b.on) {"ON"} else {"off"}), $b.symbol, $b.timeframe, (100 * $b.risk), $b.evidence)
+}
+
 $portalLog = Join-Path $Root "logs_portal"
 Register-Svc "Portal" (Write-Launcher "Portal" $portalLog "& `"$py`" agents_portal\server.py --port $PortalPort --root `"$Root`"") $true $false
 Write-Host "Svc-Portal  : ON   http://127.0.0.1:$PortalPort"

@@ -1,0 +1,134 @@
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from types import SimpleNamespace as NS
+
+import numpy as np
+import pandas as pd
+
+from xauusd_agents import vwap_bot as vb
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+INFO = NS(trade_tick_size=0.01, trade_tick_value=1.0, volume_step=0.01, volume_min=0.01, volume_max=100, digits=2,
+          point=0.01, trade_stops_level=0)
+
+
+class FakeMT5:
+    TIMEFRAME_M3 = 3; TIMEFRAME_M5 = 5; ACCOUNT_TRADE_MODE_DEMO = 0
+
+    def __init__(self, closes, mode=0, start="2026-12-07 10:00"):
+        self.mode, self.sent = mode, []
+        t0 = pd.Timestamp(start)
+        self.rows = []
+        for i, c in enumerate(closes):
+            self.rows.append(((t0 + pd.Timedelta(minutes=3 * i)).timestamp(), c, c + 0.5, c - 0.5, c, 100))
+        self.bid = closes[-1]
+
+    def initialize(self): return True
+    def shutdown(self): pass
+    def last_error(self): return (0, "")
+    def account_info(self): return NS(trade_mode=self.mode, login=1, balance=5000.0, equity=5000.0)
+    def symbol_select(self, s, e): return True
+    def symbol_info(self, s): return INFO
+    def symbol_info_tick(self, s): return NS(bid=self.bid, ask=self.bid + 0.1, time=self.rows[-1][0] + 60)
+    def copy_rates_from_pos(self, s, tf, pos, n):
+        dt = np.dtype([("time", "f8"), ("open", "f8"), ("high", "f8"), ("low", "f8"), ("close", "f8"), ("tick_volume", "f8")])
+        return np.array(self.rows, dtype=dt)
+    def order_send(self, req):                       # must never be called
+        self.sent.append(req)
+
+
+def frame(closes):
+    idx = pd.date_range("2026-12-07 10:00", periods=len(closes), freq="3min")
+    c = np.asarray(closes, float)
+    return pd.DataFrame({"open": c, "high": c + 0.5, "low": c - 0.5, "close": c, "tick_volume": 100}, index=idx)
+
+
+class Signals(unittest.TestCase):
+    def test_rule(self):
+        up = frame(np.linspace(2000, 2030, 120))
+        self.assertEqual(vb.signals(up).iloc[-1], 1)                  # EMA above VWAP, close above EMA
+        down = frame(np.linspace(2030, 2000, 120))
+        self.assertEqual(vb.signals(down).iloc[-1], -1)
+        dip = frame(list(np.linspace(2000, 2030, 119)) + [2020])     # close back below the EMA, EMA still above VWAP
+        self.assertEqual(vb.signals(dip).iloc[-1], 0)
+
+    def test_vwap_restarts_each_day(self):
+        idx = pd.DatetimeIndex(["2026-12-07 23:57", "2026-12-08 00:00"])
+        df = pd.DataFrame({"open": [10, 50], "high": [10, 50], "low": [10, 50], "close": [10, 50], "tick_volume": [1, 1]}, index=idx)
+        _, vwap = vb.lines(df)
+        self.assertEqual(list(vwap), [10, 50])
+
+
+class PaperBot(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def events(self):
+        with open(os.path.join(self.dir, "events.jsonl")) as f:
+            return [json.loads(x) for x in f]
+
+    def test_refuses_real_account(self):
+        with self.assertRaises(RuntimeError):
+            vb.VwapPaperBot(FakeMT5([2000] * 200, mode=2), logdir=self.dir).connect()
+
+    def test_buy_reverse_and_no_orders(self):
+        m = FakeMT5(list(np.linspace(2000, 2030, 200)) + [2030])
+        bot = vb.VwapPaperBot(m, logdir=self.dir, clock=lambda: m.rows[-1][0] + 60)
+        bot.connect()
+        self.assertIn("PAPER BUY", bot.step())
+        p = bot.state["open"]
+        self.assertEqual(p["dir"], "BUY")
+        self.assertAlmostEqual(p["entry"], 2030.1)                    # ask
+        self.assertLess(p["risk_usd"], 5000 * 0.005 + 1)              # 0.5% of the paper balance
+        self.assertEqual(bot.step(), "waiting for new candle")
+        # the market turns down: a sell signal closes the buy and opens a sell
+        t = m.rows[-1][0]
+        for i, c in enumerate(np.linspace(2029, 1990, 80)):
+            m.rows.append((t + 180 * (i + 1), c, c + 0.2, c - 0.2, c, 100))
+        m.bid = 1990
+        p["sl"] = 1900.0                                              # keep the safety stop out of the way
+        bot._save()
+        self.assertIn("PAPER SELL", bot.step())
+        closes = [e for e in self.events() if e["type"] == "paper_close"]
+        self.assertEqual(closes[-1]["reason"], "REVERSE")
+        self.assertLess(closes[-1]["pnl"], 0)
+        self.assertEqual(m.sent, [])                                  # never an order
+        with open(os.path.join(self.dir, "status.json")) as f:
+            self.assertIn("PAPER", json.load(f)["mode"])
+
+    def test_safety_stop_on_live_price(self):
+        m = FakeMT5(list(np.linspace(2000, 2030, 200)) + [2030])
+        bot = vb.VwapPaperBot(m, logdir=self.dir, clock=lambda: m.rows[-1][0] + 60)
+        bot.connect()
+        bot.step()
+        sl = bot.state["open"]["sl"]
+        m.bid = sl - 0.5
+        bot.step()
+        self.assertIsNone(bot.state["open"])
+        c = [e for e in self.events() if e["type"] == "paper_close"][-1]
+        self.assertEqual((c["reason"], c["exit"]), ("SL", sl))
+        self.assertLess(bot.state["balance"], 5000)
+
+    def test_market_closed_opens_nothing(self):
+        m = FakeMT5(list(np.linspace(2000, 2030, 200)) + [2030])
+        bot = vb.VwapPaperBot(m, logdir=self.dir, clock=lambda: m.rows[-1][0] + 2 * 86400 + 437)   # frozen weekend tick
+        bot.connect()
+        self.assertIn("market closed", bot.step())
+        self.assertIsNone(bot.state["open"])
+
+    def test_cli_reaches_vwapbot(self):
+        r = subprocess.run([sys.executable, "-m", "xauusd_agents", "vwapbot", "--help"], capture_output=True, text=True, cwd=ROOT)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("--stop-atr", r.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

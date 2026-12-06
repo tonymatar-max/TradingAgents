@@ -39,7 +39,12 @@ function Get-Bots($l) {
         $on = if ($l.enabled.ContainsKey($b.name)) { $l.enabled[$b.name] } else { [bool]$b.enabled }
         $b | Add-Member -NotePropertyName on -NotePropertyValue $on -Force
     }
-    return @{ threshold = $cfg.threshold; risk = $cfg.risk; lock_usd = $(if ($null -ne $cfg.lock_usd) { $cfg.lock_usd } else { 0 }); bots = $all }
+    $paper = @($cfg.paper_bots | Where-Object { $_ })
+    foreach ($b in $paper) {
+        $on = if ($l.enabled.ContainsKey($b.name)) { $l.enabled[$b.name] } else { [bool]$b.enabled }
+        $b | Add-Member -NotePropertyName on -NotePropertyValue $on -Force
+    }
+    return @{ paper = $paper; threshold = $cfg.threshold; risk = $cfg.risk; lock_usd = $(if ($null -ne $cfg.lock_usd) { $cfg.lock_usd } else { 0 }); bots = $all }
 }
 
 function Write-Launcher($name, $logdir, $cmd) {
@@ -113,6 +118,15 @@ function Set-SvcState($name, $enabled) {
         Stop-SvcProcesses $name
         Disable-ScheduledTask -TaskName $task | Out-Null
     }
+}
+
+# Paper-only strategy bots (vwapbot): never send orders, whatever the live setting.
+function Install-PaperBot($b, $py) {
+    $logdir = Join-Path $Root $b.logdir
+    $flags = "--symbol $($b.symbol) --timeframe $($b.timeframe) --risk $($b.risk) --stop-atr $($b.stop_atr) " +
+             "--logdir `"$logdir`" --log-file `"$logdir\bot.log`""
+    $launcher = Write-Launcher $b.name $logdir "& `"$py`" -m xauusd_agents vwapbot $flags"
+    Register-Svc $b.name $launcher $b.on $true
 }
 
 function Install-Bot($b, $cfg, $py, $live) {

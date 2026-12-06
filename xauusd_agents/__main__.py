@@ -13,12 +13,12 @@ from .data import load_csv, synthetic_xauusd
 
 def main():
     p = argparse.ArgumentParser(prog="xauusd_agents")
-    p.add_argument("cmd", choices=["demo", "backtest", "signal", "mt5", "export", "optimize", "news", "tfscan", "confluence", "servertime", "newsbrief", "portal", "agentstats", "parity", "reportcheck", "aireport", "lossreport", "walkforward", "coach"])
+    p.add_argument("cmd", choices=["demo", "backtest", "signal", "mt5", "export", "optimize", "news", "tfscan", "confluence", "servertime", "newsbrief", "portal", "agentstats", "parity", "reportcheck", "aireport", "lossreport", "walkforward", "coach", "vwapbot"])
     p.add_argument("--csv", help="OHLC csv (time,open,high,low,close)")
     p.add_argument("--threshold", type=float, default=0.8, help="fraction of agents that must agree")
     p.add_argument("--risk", type=float, default=0.01)
     p.add_argument("--symbol", default="XAUUSD", help="broker gold symbol, e.g. XAUUSD / GOLD / XAUUSD.m")
-    p.add_argument("--timeframe", default="H1", choices=["M1", "M5", "M15", "M30", "H1", "H4", "D1"])
+    p.add_argument("--timeframe", default="H1", choices=["M1", "M3", "M5", "M15", "M30", "H1", "H4", "D1"])
     p.add_argument("--live-orders", action="store_true", help="mt5: really send orders (DEMO account only). Default is dry-run")
     p.add_argument("--from", dest="start", help="start date YYYY-MM-DD (backtest/export)")
     p.add_argument("--to", dest="end", help="end date YYYY-MM-DD (backtest/export)")
@@ -39,6 +39,8 @@ def main():
     p.add_argument("--ai-url", default="http://127.0.0.1:3001/v1", help="OpenAI-compatible base URL for --ai-review")
     p.add_argument("--ai-model", default="auto", help="model id for --ai-review")
     p.add_argument("--lock-profit", type=float, default=0.0, help="mt5: once a position is up this many USD, move its stop to lock that profit (target unchanged; 0 = off)")
+    p.add_argument("--stop-atr", type=float, default=1.5, help="vwapbot: safety stop in ATR(14) multiples")
+    p.add_argument("--commission", type=float, default=11.0, help="vwapbot: paper commission in USD per lot, round trip")
     p.add_argument("--root", default=".", help="coach: folder that holds bots.json and the bots' log folders")
     p.add_argument("--no-download", action="store_true", help="coach: do not refresh history from MT5, use saved CSVs")
     p.add_argument("--magic", type=int, default=26001, help="mt5: order tag; use a different one per bot when running several")
@@ -316,6 +318,25 @@ def main():
     if a.cmd == "export":
         from .mt5_export import export_csv
         export_csv(a.symbol, a.timeframe, a.start, a.end, a.out, scale=a.agent_scale)
+        return
+
+    if a.cmd == "vwapbot":
+        import logging
+        import sys
+        from logging.handlers import TimedRotatingFileHandler
+        try:
+            import MetaTrader5 as mt5
+        except ImportError:
+            raise SystemExit("Install with: pip install MetaTrader5   (Windows only, MT5 terminal must be open)")
+        from .vwap_bot import VwapPaperBot
+        handlers = [logging.StreamHandler(sys.stdout)]
+        if a.log_file:
+            import os
+            os.makedirs(os.path.dirname(os.path.abspath(a.log_file)), exist_ok=True)
+            handlers.append(TimedRotatingFileHandler(a.log_file, when="midnight", backupCount=60, encoding="utf-8"))
+        logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", handlers=handlers)
+        VwapPaperBot(mt5, a.symbol, a.timeframe, risk_pct=a.risk, stop_atr=a.stop_atr, logdir=a.logdir,
+                     commission_per_lot=a.commission).run()
         return
 
     if a.cmd == "mt5":
