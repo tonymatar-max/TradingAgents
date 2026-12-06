@@ -13,12 +13,15 @@ import pandas as pd
 from xauusd_agents import vwap_bot as vb
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-INFO = NS(trade_tick_size=0.01, trade_tick_value=1.0, volume_step=0.01, volume_min=0.01, volume_max=100, digits=2,
+INFO = NS(filling_mode=1, trade_tick_size=0.01, trade_tick_value=1.0, volume_step=0.01, volume_min=0.01, volume_max=100, digits=2,
           point=0.01, trade_stops_level=0)
 
 
 class FakeMT5:
-    TIMEFRAME_M3 = 3; TIMEFRAME_M5 = 5; ACCOUNT_TRADE_MODE_DEMO = 0
+    TIMEFRAME_M3 = 3; TIMEFRAME_M5 = 5; ACCOUNT_TRADE_MODE_DEMO = 0; TRADE_ACTION_DEAL = 1; ORDER_TYPE_BUY = 0
+    ORDER_TYPE_SELL = 1; ORDER_TIME_GTC = 0; ORDER_FILLING_FOK = 0; ORDER_FILLING_IOC = 1; ORDER_FILLING_RETURN = 2
+    TRADE_RETCODE_DONE = 10009; POSITION_TYPE_BUY = 0; POSITION_TYPE_SELL = 1
+    positions = ()
 
     def __init__(self, closes, mode=0, start="2026-12-07 10:00"):
         self.mode, self.sent = mode, []
@@ -38,8 +41,9 @@ class FakeMT5:
     def copy_rates_from_pos(self, s, tf, pos, n):
         dt = np.dtype([("time", "f8"), ("open", "f8"), ("high", "f8"), ("low", "f8"), ("close", "f8"), ("tick_volume", "f8")])
         return np.array(self.rows, dtype=dt)
-    def order_send(self, req):                       # must never be called
-        self.sent.append(req)
+    def positions_get(self, symbol=None): return list(self.positions)
+    def order_send(self, req):                       # paper mode must never call this
+        self.sent.append(req); return NS(retcode=self.TRADE_RETCODE_DONE)
 
 
 def frame(closes):
@@ -142,6 +146,35 @@ class PaperBot(unittest.TestCase):
             self.assertEqual(out["buy_count"][-1], 10)
         finally:
             shutil.rmtree(root, ignore_errors=True)
+
+    def test_demo_orders_open_and_reverse(self):
+        m = FakeMT5(list(np.linspace(2000, 2030, 200)) + [2030])
+        bot = vb.VwapPaperBot(m, logdir=self.dir, clock=lambda: m.rows[-1][0] + 60, dry_run=False, magic=26101)
+        bot.connect()
+        self.assertIn("PLACED BUY", bot.step())
+        r = m.sent[-1]
+        self.assertEqual((r["type"], r["magic"], r["price"]), (0, 26101, 2030.1))
+        self.assertLess(r["sl"], 2030.1)
+        self.assertNotIn("tp", r)
+        # an open BUY of ours plus someone else's SELL (other magic, must be left alone)
+        m.positions = [NS(ticket=7, magic=26101, type=0, volume=r["volume"], price_open=2030.1, profit=-12.0),
+                       NS(ticket=8, magic=999, type=1, volume=1.0, price_open=2000, profit=0)]
+        t = m.rows[-1][0]
+        for i, c in enumerate(np.linspace(2029, 1990, 80)):
+            m.rows.append((t + 180 * (i + 1), c, c + 0.2, c - 0.2, c, 100))
+        m.bid = 1990
+        self.assertIn("PLACED SELL", bot.step())
+        close, new = m.sent[-2], m.sent[-1]
+        self.assertEqual((close["position"], close["type"], close["price"]), (7, 1, 1990))
+        self.assertEqual((new["type"], new["price"]), (1, 1990))
+        self.assertGreater(new["sl"], 1990)
+        self.assertNotIn(8, [x.get("position") for x in m.sent])
+        with open(os.path.join(self.dir, "status.json")) as f:
+            self.assertIn("LIVE ORDERS (demo)", json.load(f)["mode"])
+
+    def test_demo_orders_refuse_real_account(self):
+        with self.assertRaises(RuntimeError):
+            vb.VwapPaperBot(FakeMT5([2000] * 200, mode=2), logdir=self.dir, dry_run=False).connect()
 
     def test_cli_reaches_vwapbot(self):
         r = subprocess.run([sys.executable, "-m", "xauusd_agents", "vwapbot", "--help"], capture_output=True, text=True, cwd=ROOT)

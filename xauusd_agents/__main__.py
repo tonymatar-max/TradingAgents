@@ -336,7 +336,7 @@ def main():
             handlers.append(TimedRotatingFileHandler(a.log_file, when="midnight", backupCount=60, encoding="utf-8"))
         logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", handlers=handlers)
         VwapPaperBot(mt5, a.symbol, a.timeframe, risk_pct=a.risk, stop_atr=a.stop_atr, logdir=a.logdir,
-                     commission_per_lot=a.commission).run()
+                     commission_per_lot=a.commission, dry_run=not a.live_orders, magic=a.magic).run()
         return
 
     if a.cmd == "mt5":

@@ -67,8 +67,9 @@ foreach ($b in $cfg.bots) {
 }
 
 foreach ($b in $cfg.paper) {
-    Install-PaperBot $b $py
-    Write-Host ("Svc-{0,-8}: {1,-3}  {2} {3} PAPER ONLY (no orders), risk {4}%   ({5})" -f $b.name, $(if ($b.on) {"ON"} else {"off"}), $b.symbol, $b.timeframe, (100 * $b.risk), $b.evidence)
+    Install-PaperBot $b $py $local.live
+    $how = if ($local.live -and $b.live) { "DEMO ORDERS, magic $($b.magic)" } else { "PAPER (no orders)" }
+    Write-Host ("Svc-{0,-8}: {1,-3}  {2} {3} VWAP + 9 EMA, {4}, risk {5}%   ({6})" -f $b.name, $(if ($b.on) {"ON"} else {"off"}), $b.symbol, $b.timeframe, $how, (100 * $b.risk), $b.evidence)
 }
 
 $portalLog = Join-Path $Root "logs_portal"

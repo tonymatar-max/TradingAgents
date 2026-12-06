@@ -120,11 +120,11 @@ function Set-SvcState($name, $enabled) {
     }
 }
 
-# Paper-only strategy bots (vwapbot): never send orders, whatever the live setting.
-function Install-PaperBot($b, $py) {
+# Strategy bots (vwapbot): demo orders only when SETUP runs in live mode AND the bot has "live": true; otherwise paper.
+function Install-PaperBot($b, $py, $live) {
     $logdir = Join-Path $Root $b.logdir
-    $flags = "--symbol $($b.symbol) --timeframe $($b.timeframe) --risk $($b.risk) --stop-atr $($b.stop_atr) " +
-             "--logdir `"$logdir`" --log-file `"$logdir\bot.log`""
+    $flags = "--symbol $($b.symbol) --timeframe $($b.timeframe) --risk $($b.risk) --stop-atr $($b.stop_atr) --magic $($b.magic) " +
+             "--logdir `"$logdir`" --log-file `"$logdir\bot.log`"" + $(if ($live -and $b.live) { " --live-orders" } else { "" })
     $launcher = Write-Launcher $b.name $logdir "& `"$py`" -m xauusd_agents vwapbot $flags"
     Register-Svc $b.name $launcher $b.on $true
 }

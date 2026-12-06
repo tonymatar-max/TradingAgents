@@ -1,4 +1,5 @@
-"""VWAP + 9 EMA stop-and-reverse PAPER bot (gold M3 / M5). It never sends an order: there is no order code here.
+"""VWAP + 9 EMA stop-and-reverse bot (gold M3 / M5). Paper by default; with dry_run=False it trades the DEMO account
+(it refuses any other account), one position per magic number, stop at the broker, reversal = close + open.
 
 Rule (closed candles only):
   BUY  when the 9 EMA is above the day's VWAP and the candle closes above the EMA,
@@ -48,12 +49,13 @@ def atr(df: pd.DataFrame, n: int = 14) -> pd.Series:
 
 class VwapPaperBot:
     def __init__(self, mt5, symbol="XAUUSD", timeframe="M3", risk_pct=0.005, stop_atr=1.5, logdir="logs_vwap",
-                 commission_per_lot=11.0, bars=1500, clock=time.time):
+                 commission_per_lot=11.0, bars=1500, clock=time.time, dry_run=True, magic=26101, deviation=30):
         self.mt5, self.symbol, self.timeframe = mt5, symbol, timeframe
         self.tf = getattr(mt5, f"TIMEFRAME_{timeframe}")
         self.risk_pct, self.stop_atr, self.commission = risk_pct, stop_atr, commission_per_lot
         self.bars, self.clock, self.dir = bars, clock, logdir
         self.last_bar = None
+        self.dry_run, self.magic, self.deviation = dry_run, magic, deviation
         from .events import EventLog
         self.events = EventLog(logdir)
         self.state_path = os.path.join(logdir, "paper_state.json")
@@ -79,7 +81,7 @@ class VwapPaperBot:
         if self.state["balance"] is None:
             self.state["balance"] = self.state["start_balance"] = float(acc.balance)
         self._save()
-        log.info("PAPER ONLY (no orders): %s %s, VWAP + 9 EMA, risk %.1f%%, stop %.1f ATR, paper balance %.2f",
+        log.info(("PAPER ONLY (no orders)" if self.dry_run else f"DEMO ORDERS, magic {self.magic}") + ": %s %s, VWAP + 9 EMA, risk %.1f%%, stop %.1f ATR, paper balance %.2f",
                  self.symbol, self.timeframe, 100 * self.risk_pct, self.stop_atr, self.state["balance"])
 
     def _save(self):
@@ -127,6 +129,55 @@ class VwapPaperBot:
         log.info("PAPER closed %s %s %.2f -> %.2f (%s) pnl $%.2f, paper balance %.2f", p["dir"], p["lots"], p["entry"],
                  price, reason, pnl, self.state["balance"])
 
+    # ---- demo orders ---------------------------------------------------------
+    def live_position(self):
+        return next((p for p in self.mt5.positions_get(symbol=self.symbol) or [] if p.magic == self.magic), None)
+
+    def _send(self, req):
+        m, info = self.mt5, self.mt5.symbol_info(self.symbol)
+        fill = info.filling_mode
+        req.update(symbol=self.symbol, magic=self.magic, deviation=self.deviation, type_time=m.ORDER_TIME_GTC,
+                   type_filling=m.ORDER_FILLING_FOK if fill & 1 else m.ORDER_FILLING_IOC if fill & 2 else m.ORDER_FILLING_RETURN,
+                   comment="VWAP+9EMA", action=m.TRADE_ACTION_DEAL)
+        res = m.order_send(req)
+        ok = res is not None and res.retcode == m.TRADE_RETCODE_DONE
+        if not ok:
+            log.error("Order failed: %s", res)
+        return ok, res
+
+    def _live_decide(self, sig, df, bar, info, tick) -> str:
+        m = self.mt5
+        want = "BUY" if sig == 1 else "SELL"
+        pos = self.live_position()
+        if pos is not None:
+            held = "BUY" if pos.type == m.POSITION_TYPE_BUY else "SELL"
+            if held == want:
+                return f"{want} signal: already holding {held}"
+            ok, res = self._send({"position": pos.ticket, "volume": pos.volume,
+                                  "type": m.ORDER_TYPE_SELL if held == "BUY" else m.ORDER_TYPE_BUY,
+                                  "price": tick.bid if held == "BUY" else tick.ask})
+            self.events.append(type="close", mode="live", strategy="vwap_ema", ticket=pos.ticket, dir=held, lots=pos.volume,
+                               entry=pos.price_open, exit=tick.bid if held == "BUY" else tick.ask, reason="REVERSE",
+                               pnl=round(pos.profit, 2), ok=ok)
+            if not ok:
+                return f"REVERSE FAILED: could not close ticket {pos.ticket} ({res})"
+            log.info("Closed %s ticket %s on reverse signal (profit about $%.2f)", held, pos.ticket, pos.profit)
+        stop_dist = self.stop_atr * float(atr(df).iloc[-1])
+        stop_dist = max(stop_dist, info.trade_stops_level * info.point)
+        lots = lot_size(m.account_info().equity, self.risk_pct, stop_dist, info)
+        if lots <= 0:
+            return "signal skipped: risk budget below broker minimum lot"
+        price = tick.ask if sig == 1 else tick.bid
+        sl = round(price - sig * stop_dist, info.digits)
+        ok, res = self._send({"volume": lots, "type": m.ORDER_TYPE_BUY if sig == 1 else m.ORDER_TYPE_SELL, "price": price, "sl": sl})
+        sigev = {"dir": want, "lots": lots, "entry": price, "sl": sl, "tp": None, "opened_bar": str(bar),
+                 "risk_usd": round(lots * stop_dist * self._usd_per_price(info), 2), "risk_pct": round(100 * self.risk_pct, 2)}
+        if not ok:
+            return f"ORDER FAILED {res}"
+        self.events.append(type="signal", mode="live", strategy="vwap_ema", **sigev)
+        log.info("Order placed: %s %s %s @ %s SL %s [risk $%.0f]", want, lots, self.symbol, price, sl, sigev["risk_usd"])
+        return f"PLACED {want} {lots} @ {price} SL {sl}"
+
     def check_stop(self, tick, info, df=None):
         """Every poll with the live price; also the candles since the entry, in case the bot was not polling."""
         p = self.state["open"]
@@ -145,7 +196,8 @@ class VwapPaperBot:
     def step(self) -> str:
         m = self.mt5
         info, tick = m.symbol_info(self.symbol), m.symbol_info_tick(self.symbol)
-        self.check_stop(tick, info)
+        if self.dry_run:
+            self.check_stop(tick, info)
         df = self.fetch()
         bar = df.index[-1]
         if bar == self.last_bar:
@@ -167,8 +219,10 @@ class VwapPaperBot:
             return "no live price (market closed?) - skipped"
         if self.clock() + snapped - bar.timestamp() > 3 * bar_s:
             return "stale candle (market closed?) - skipped"
-        self.check_stop(tick, info, df)
         sig = int(signals(df).iloc[-1])
+        if not self.dry_run:
+            return self._live_decide(sig, df, bar, info, tick) if sig else "no signal"
+        self.check_stop(tick, info, df)
         p = self.state["open"]
         if not sig:
             return "no signal" + (f", holding {p['dir']}" if p else "")
@@ -184,10 +238,11 @@ class VwapPaperBot:
         try:
             acc = self.mt5.account_info()
             self.events.write_status(
-                mode="PAPER (VWAP + 9 EMA, no orders)", symbol=self.symbol, last_bar=str(self.last_bar), last_status=last_status,
-                settings={"timeframe": self.timeframe, "strategy": "VWAP + 9 EMA stop-and-reverse", "risk": self.risk_pct,
+                mode="PAPER (VWAP + 9 EMA, no orders)" if self.dry_run else "LIVE ORDERS (demo) VWAP + 9 EMA", symbol=self.symbol, last_bar=str(self.last_bar), last_status=last_status,
+                settings={"magic": self.magic, "timeframe": self.timeframe, "strategy": "VWAP + 9 EMA stop-and-reverse", "risk": self.risk_pct,
                           "stop_atr": self.stop_atr, "commission_per_lot": self.commission},
-                balance=self.state["balance"], equity=self.state["balance"], account_balance=getattr(acc, "balance", None),
+                balance=self.state["balance"] if self.dry_run else getattr(acc, "balance", None),
+                equity=self.state["balance"] if self.dry_run else getattr(acc, "equity", None), magic=self.magic,
                 paper_open=self.state["open"], paper_start_balance=self.state["start_balance"])
             if df is not None:
                 tmp = os.path.join(self.dir, "live_candles.csv.tmp")

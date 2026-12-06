@@ -4,8 +4,8 @@
   "threshold": 0.9,
   "lock_usd": 20,
   "paper_bots": [
-    {"name": "VwapM3", "symbol": "XAUUSD", "timeframe": "M3", "risk": 0.005, "stop_atr": 1.5, "logdir": "logs_vwap_m3", "enabled": true, "evidence": "VWAP + 9 EMA stop-and-reverse, PF 1.17 / 1.27, 2026 PF 1.28; PAPER ONLY"},
-    {"name": "VwapM5", "symbol": "XAUUSD", "timeframe": "M5", "risk": 0.005, "stop_atr": 1.5, "logdir": "logs_vwap_m5", "enabled": true, "evidence": "VWAP + 9 EMA stop-and-reverse, PF 1.14 / 1.25, 2026 PF 1.32; PAPER ONLY"}
+    {"name": "VwapM3", "symbol": "XAUUSD", "timeframe": "M3", "risk": 0.005, "stop_atr": 1.5, "logdir": "logs_vwap_m3", "magic": 26101, "live": true, "enabled": true, "evidence": "VWAP + 9 EMA stop-and-reverse, PF 1.17 / 1.27, 2026 PF 1.28"},
+    {"name": "VwapM5", "symbol": "XAUUSD", "timeframe": "M5", "risk": 0.005, "stop_atr": 1.5, "logdir": "logs_vwap_m5", "magic": 26102, "live": true, "enabled": true, "evidence": "VWAP + 9 EMA stop-and-reverse, PF 1.14 / 1.25, 2026 PF 1.32"}
   ],
   "bots": [
     {"name": "USTEC",  "symbol": "USTEC",  "sl_atr": 1.5, "tp_atr": 2.0, "magic": 26005, "logdir": "logs_ustec",   "enabled": true,  "evidence": "PF 1.15 / 1.20, passed both halves"},
