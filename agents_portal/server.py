@@ -205,6 +205,13 @@ class Handler(BaseHTTPRequestHandler):
                 if not NAME_RE.match(name):
                     raise ValueError("bad name")
                 data = self.toggle(self.root, ["-Name", name, "-On" if req.get("on") else "-Off"])
+            elif req.get("action") == "lots":
+                name, lots = str(req.get("name", "")), float(req.get("lots", -1))
+                if not NAME_RE.match(name):
+                    raise ValueError("bad name")
+                if not 0 <= lots <= 1:
+                    raise ValueError("lot size must be between 0 (risk sizing) and 1")
+                data = self.toggle(self.root, ["-Name", name, "-Lots", f"{lots:.2f}"])
             elif req.get("action") == "add":
                 sym = str(req.get("symbol", "")).strip()
                 sl, tp = float(req.get("sl_atr", 1.5)), float(req.get("tp_atr", 2.0))

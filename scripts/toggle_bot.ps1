@@ -5,7 +5,7 @@
 # The portal's Instruments panel calls this same script. Switching OFF stops the bot; a position it already opened
 # stays open in MT5 with its stop and target.
 param([string]$Name, [switch]$On, [switch]$Off, [switch]$List, [switch]$Json,
-      [switch]$Add, [string]$Symbol, [double]$SlAtr = 1.5, [double]$TpAtr = 2.0)
+      [switch]$Add, [string]$Symbol, [double]$SlAtr = 1.5, [double]$TpAtr = 2.0, [double]$Lots = -1)
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "svc_common.ps1")
 $local = Read-Local
@@ -18,6 +18,13 @@ function Get-View {
                            logdir = $b.logdir; evidence = $b.evidence; added = [bool]($local.extra | Where-Object { $_.name -eq $b.name })
                            task = $(if ($t) { [string]$t.State } else { "not installed" }) }
     }
+    foreach ($b in $cfg.paper) {
+        $t = Get-ScheduledTask -TaskName "Svc-$($b.name)" -ErrorAction SilentlyContinue
+        [pscustomobject]@{ name = $b.name; symbol = $b.symbol; on = [bool]$b.on; strategy = "VWAP + 9 EMA"; timeframe = $b.timeframe
+                           lots = $(if ($b.lots) { [double]$b.lots } else { 0 }); risk = $b.risk; exit = $b.exit; magic = $b.magic
+                           logdir = $b.logdir; evidence = $b.evidence; added = $false
+                           task = $(if ($t) { [string]$t.State } else { "not installed" }) }
+    }
 }
 function Show-View {
     $v = @(Get-View)
@@ -27,6 +34,8 @@ function Show-View {
 function Apply($bot) {
     if (-not $local.python) { Write-Host "Saved. Not installed on this machine yet: run SETUP.bat or scripts\install_services.ps1."; return }
     $cfg = Get-Bots $local
+    $p = $cfg.paper | Where-Object { $_.name -eq $bot }
+    if ($p) { Install-PaperBot $p $local.python $local.live; return }       # re-registers with the current lots/on
     $b = $cfg.bots | Where-Object { $_.name -eq $bot }
     if (Get-ScheduledTask -TaskName "Svc-$bot" -ErrorAction SilentlyContinue) { Set-SvcState $bot $b.on }
     else { Install-Bot $b $cfg $local.python $local.live }
@@ -49,8 +58,19 @@ if ($Add) {
 }
 
 if ($List -or -not $Name) { Show-View; return }
+if ($Lots -ge 0) {
+    $p = (Get-Bots $local).paper | Where-Object { $_.name -ieq $Name }
+    if (-not $p) { throw "lot size can only be set for the VWAP bots, not '$Name'" }
+    if ($Lots -gt 1) { throw "lot size must be 0 (risk sizing) to 1" }
+    $local.lots[$p.name] = [math]::Round($Lots, 2)
+    Save-Local $local
+    Apply $p.name
+    if (-not $Json) { Write-Host "$($p.name): $(if ($Lots) { "$Lots lots" } else { 'risk sizing' })." }
+    Show-View; return
+}
 if ($On -eq $Off) { throw "say -On or -Off" }
-$bot = (Get-Bots $local).bots | Where-Object { $_.name -ieq $Name }
+$all = Get-Bots $local
+$bot = @($all.bots) + @($all.paper) | Where-Object { $_.name -ieq $Name }
 if (-not $bot) { throw "unknown bot '$Name'" }
 $local.enabled[$bot.name] = [bool]$On
 Save-Local $local

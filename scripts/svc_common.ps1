@@ -10,12 +10,13 @@ $BotsFile = Join-Path $Root "bots.json"
 $LocalFile = Join-Path $Root "bots.local.json"
 
 function Read-Local {
-    $l = @{ enabled = @{}; extra = @(); live = $null; python = $null }
+    $l = @{ enabled = @{}; lots = @{}; extra = @(); live = $null; python = $null }
     if (Test-Path $LocalFile) {
         $j = Get-Content $LocalFile -Raw | ConvertFrom-Json
         foreach ($p in $j.PSObject.Properties) {
             switch ($p.Name) {
                 "enabled" { $p.Value.PSObject.Properties | ForEach-Object { $l.enabled[$_.Name] = [bool]$_.Value } }
+                "lots"    { $p.Value.PSObject.Properties | ForEach-Object { $l.lots[$_.Name] = [double]$_.Value } }
                 "extra"   { $l.extra = @($p.Value) }
                 "live"    { $l.live = [bool]$p.Value }
                 "python"  { $l.python = [string]$p.Value }
@@ -27,7 +28,7 @@ function Read-Local {
 }
 
 function Save-Local($l) {
-    [ordered]@{ enabled = $l.enabled; extra = @($l.extra); live = $l.live; python = $l.python } |
+    [ordered]@{ enabled = $l.enabled; lots = $l.lots; extra = @($l.extra); live = $l.live; python = $l.python } |
         ConvertTo-Json -Depth 5 | Set-Content -Encoding UTF8 $LocalFile
 }
 
@@ -43,6 +44,7 @@ function Get-Bots($l) {
     foreach ($b in $paper) {
         $on = if ($l.enabled.ContainsKey($b.name)) { $l.enabled[$b.name] } else { [bool]$b.enabled }
         $b | Add-Member -NotePropertyName on -NotePropertyValue $on -Force
+        if ($l.lots -and $l.lots.ContainsKey($b.name)) { $b | Add-Member -NotePropertyName lots -NotePropertyValue $l.lots[$b.name] -Force }   # set in the portal
     }
     return @{ paper = $paper; threshold = $cfg.threshold; risk = $cfg.risk; lock_usd = $(if ($null -ne $cfg.lock_usd) { $cfg.lock_usd } else { 0 }); bots = $all }
 }

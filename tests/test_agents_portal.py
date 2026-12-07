@@ -109,6 +109,13 @@ class Instruments(unittest.TestCase):
         self.assertEqual(self.post({"action": "add", "symbol": "EURJPY", "sl_atr": 1.2, "tp_atr": 3})[0], 200)
         self.assertEqual(self.calls, [["-Name", "NVDA", "-Off"], ["-Add", "-Symbol", "EURJPY", "-SlAtr", "1.2", "-TpAtr", "3.0"]])
 
+    def test_lot_size_reaches_the_script(self):
+        self.assertEqual(self.post({"action": "lots", "name": "VwapM3", "lots": 0.03})[0], 200)
+        self.assertEqual(self.calls, [["-Name", "VwapM3", "-Lots", "0.03"]])
+        for bad in (-0.1, 1.5, "x"):
+            self.assertEqual(self.post({"action": "lots", "name": "VwapM3", "lots": bad})[0], 400)
+        self.assertEqual(len(self.calls), 1)
+
     def test_rejects_bad_input_without_calling_the_script(self):
         for body in ({"action": "toggle", "name": "x;rm"}, {"action": "add", "symbol": "a b"},
                      {"action": "add", "symbol": "EURJPY", "sl_atr": 0}, {"action": "add", "symbol": "NOPE"}, {"action": "x"}):

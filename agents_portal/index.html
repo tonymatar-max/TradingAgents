@@ -373,34 +373,39 @@ async function loadInst() {
   inst = j; drawInst();
 }
 function drawInst() {
-  const on = inst.bots.filter(b => b.on).length;
+  const on = inst.bots.filter(b => b.on && !b.strategy).length;
   $("instMode").innerHTML = (inst.installed ? `Bots on this machine place <b>${inst.live ? "DEMO ORDERS" : "no orders (dry run)"}</b>. ` : "<b>Not installed on this machine yet</b> (run SETUP.bat): switches are saved for then. ") +
     `${on} switched on: up to ${on} positions at once, about ${on}% of the balance at risk. Switching off stops the bot; a position it already opened stays in MT5 with its stop and target.`;
-  $("instTable").innerHTML = `<tr><th>On</th><th>Instrument</th><th>Stop / target</th><th>Magic</th><th>Bot</th><th>Earlier backtest (with costs)</th></tr>` +
+  $("instTable").innerHTML = `<tr><th>On</th><th>Instrument</th><th>Stop / target · lots</th><th>Magic</th><th>Bot</th><th>Earlier backtest (with costs)</th></tr>` +
     inst.bots.map(b => `<tr>
       <td><button class="sw2 ${b.on ? "on" : ""}" data-name="${esc(b.name)}" data-on="${b.on ? 1 : 0}" title="switch ${b.on ? "off" : "on"}"></button></td>
       <td><b>${esc(b.symbol)}</b>${b.name !== b.symbol ? ` <span class="muted">${esc(b.name)}</span>` : ""}</td>
-      <td class="num">${b.sl_atr} / ${b.tp_atr} ATR</td><td class="num">${b.magic}</td>
+      <td class="num">${b.strategy ? `${esc(b.timeframe)} · lots <input class="lotIn" data-name="${esc(b.name)}" type="number" min="0" max="1" step="0.01" value="${b.lots}" style="width:64px"> <button class="btn lotBtn" data-name="${esc(b.name)}">Save</button>` : `${b.sl_atr} / ${b.tp_atr} ATR`}</td><td class="num">${b.magic}</td>
       <td>${b.task === "Running" ? '<span style="color:var(--buy)">running</span>' : b.task === "Disabled" ? '<span class="muted">off</span>' : esc(b.task.toLowerCase())}</td>
       <td class="muted">${esc(b.evidence)}</td></tr>`).join("");
   document.querySelectorAll(".sw2").forEach(el => el.onclick = () => change({action: "toggle", name: el.dataset.name, on: el.dataset.on !== "1"}, el));
+  document.querySelectorAll(".lotBtn").forEach(el => el.onclick = () => {
+    const v = +document.querySelector(`.lotIn[data-name="${el.dataset.name}"]`).value;
+    if (!(v >= 0 && v <= 1)) { instMsg("lot size must be between 0 and 1", true); return; }
+    change({action: "lots", name: el.dataset.name, lots: v}, el);
+  });
 }
 let busy = false;
 async function change(body, el) {
   if (busy) return;
   busy = true;
-  document.querySelectorAll(".sw2, #addForm button").forEach(x => x.disabled = true);
+  document.querySelectorAll(".sw2, .lotBtn, #addForm button").forEach(x => x.disabled = true);
   instMsg("working…");
   try {
     const r = await fetch("/api/instruments", {method: "POST", headers: {"Content-Type": "application/json", "X-Portal": "1"}, body: JSON.stringify(body)});
     const j = await r.json();
     if (!r.ok) throw new Error(j.error || r.statusText);
     inst = j; drawInst();
-    instMsg(body.action === "add" ? `${body.symbol.toUpperCase()} added and switched on.` : `${body.name} switched ${body.on ? "on" : "off"}.`);
+    instMsg(body.action === "lots" ? `${body.name}: ${body.lots ? body.lots + " lots" : "risk sizing"}, bot restarted.` : body.action === "add" ? `${body.symbol.toUpperCase()} added and switched on.` : `${body.name} switched ${body.on ? "on" : "off"}.`);
     if (body.action === "add") $("addSym").value = "";
     setTimeout(refresh, 3000);
   } catch (e) { instMsg(e.message, true); }
-  finally { busy = false; document.querySelectorAll(".sw2, #addForm button").forEach(x => x.disabled = false); }
+  finally { busy = false; document.querySelectorAll(".sw2, .lotBtn, #addForm button").forEach(x => x.disabled = false); }
 }
 $("instBtn").onclick = () => { const p = $("instPanel"), show = p.style.display === "none"; p.style.display = show ? "block" : "none"; if (show) loadInst(); };
 $("addForm").onsubmit = ev => { ev.preventDefault();
