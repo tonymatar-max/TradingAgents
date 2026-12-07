@@ -186,6 +186,19 @@ class PaperBot(unittest.TestCase):
         self.assertIn("already traded this cross", bot.step())
         self.assertIsNone(bot.state["open"])
 
+    def test_no_second_trade_after_a_held_trade_closes(self):
+        # the bot restarts holding a SELL from an older version; the broker stops it out; no new SELL on the same cross
+        m = FakeMT5(list(np.linspace(2030, 2000, 200)) + [2000])
+        bot = vb.VwapPaperBot(m, logdir=self.dir, clock=lambda: m.rows[-1][0] + 60, dry_run=False)
+        bot.connect()
+        m.positions = [NS(ticket=5, magic=26101, type=1, volume=0.04, price_open=2010, profit=3.0)]
+        self.assertIn("holding SELL", bot.step())
+        m.positions = []                                              # stopped out at the broker
+        t = m.rows[-1][0]
+        m.rows.append((t + 180, 1999, 1999.5, 1998.5, 1999, 100)); m.bid = 1999
+        self.assertIn("already traded this cross", bot.step())
+        self.assertEqual(m.sent, [])
+
     def test_fixed_lots_and_cross_exit(self):
         m = FakeMT5(list(np.linspace(2000, 2030, 200)) + [2030])
         bot = vb.VwapPaperBot(m, logdir=self.dir, clock=lambda: m.rows[-1][0] + 60, dry_run=False, lots=0.05)

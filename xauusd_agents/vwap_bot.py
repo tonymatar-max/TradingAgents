@@ -170,6 +170,11 @@ class VwapPaperBot:
             log.error("Order failed: %s", res)
         return ok, res
 
+    def _mark_cross(self, cross_id):
+        if self.state.get("traded_cross") != cross_id:
+            self.state["traded_cross"] = cross_id
+            self._save()
+
     def _exit_due(self, held_dir, sig, side):
         d = 1 if held_dir == "BUY" else -1
         return side == -d if self.exit == "cross" else sig == -d
@@ -182,6 +187,7 @@ class VwapPaperBot:
         if pos is not None:
             held = "BUY" if pos.type == m.POSITION_TYPE_BUY else "SELL"
             if not self._exit_due(held, sig, side):
+                self._mark_cross(cross_id)        # a trade we hold (even one from before an update) uses up this cross
                 return f"holding {held}" + (f" ({want} signal)" if sig else "")
             reason = "CROSS" if self.exit == "cross" else "REVERSE"
             ok, res = self._send({"position": pos.ticket, "volume": pos.volume,
@@ -266,6 +272,7 @@ class VwapPaperBot:
         note = ""
         if p:
             if not self._exit_due(p["dir"], sig, side):
+                self._mark_cross(cross_id)
                 return f"holding {p['dir']}"
             reason = "CROSS" if self.exit == "cross" else "REVERSE"
             self._close(tick.bid if p["dir"] == "BUY" else tick.ask, reason, info, bar)
