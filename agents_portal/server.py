@@ -55,7 +55,7 @@ def bot_summary(root: str, name: str) -> dict:
             "paused": s.get("paused"), "balance": st.get("balance"), "equity": st.get("equity"),
             "last_bar": st.get("last_bar"), "last_status": st.get("last_status"), "paper_open": st.get("paper_open"),
             "bid": price.get("bid"), "ask": price.get("ask"), "updated_age_s": round(age),
-            "running": age < STALE_AFTER_S, "strategy": s.get("strategy"), "risk": s.get("risk")}
+            "running": age < STALE_AFTER_S, "strategy": s.get("strategy"), "risk": s.get("risk"), "lots": s.get("lots"), "exit": s.get("exit")}
 
 
 def read_events(path: str, limit: int = 3000) -> list[dict]:
