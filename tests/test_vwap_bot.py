@@ -102,7 +102,7 @@ class PaperBot(unittest.TestCase):
         bot._save()
         self.assertIn("PAPER SELL", bot.step())
         closes = [e for e in self.events() if e["type"] == "paper_close"]
-        self.assertEqual(closes[-1]["reason"], "REVERSE")
+        self.assertEqual(closes[-1]["reason"], "CROSS")
         self.assertLess(closes[-1]["pnl"], 0)
         self.assertEqual(m.sent, [])                                  # never an order
         with open(os.path.join(self.dir, "status.json")) as f:
@@ -140,8 +140,8 @@ class PaperBot(unittest.TestCase):
             bot.step()
             self.assertIn("logs_vwap_m3", server.find_bots(root))
             out = server.bot_detail(root, "logs_vwap_m3")
-            self.assertEqual(out["bot"]["strategy"], "VWAP + 9 EMA stop-and-reverse")
-            self.assertEqual([a["name"] for a in out["agents"]], ["VWAP + 9 EMA stop-and-reverse"])
+            self.assertEqual(out["bot"]["strategy"], "VWAP + 9 EMA, one trade per cross")
+            self.assertEqual([a["name"] for a in out["agents"]], ["VWAP + 9 EMA, one trade per cross"])
             self.assertEqual(out["signal"][-1], 1)
             self.assertEqual(out["buy_count"][-1], 10)
         finally:
@@ -172,6 +172,39 @@ class PaperBot(unittest.TestCase):
         with open(os.path.join(self.dir, "status.json")) as f:
             self.assertIn("LIVE ORDERS (demo)", json.load(f)["mode"])
 
+    def test_one_trade_per_cross(self):
+        m = FakeMT5(list(np.linspace(2000, 2030, 200)) + [2030])
+        bot = vb.VwapPaperBot(m, logdir=self.dir, clock=lambda: m.rows[-1][0] + 60)
+        bot.connect()
+        self.assertIn("PAPER BUY", bot.step())
+        sl = bot.state["open"]["sl"]
+        m.bid = sl - 0.5
+        bot.step()                                                    # stopped out
+        self.assertIsNone(bot.state["open"])
+        t = m.rows[-1][0]                                             # still above the VWAP, buy signal again
+        m.rows.append((t + 180, 2031, 2031.5, 2030.5, 2031, 100)); m.bid = 2031
+        self.assertIn("already traded this cross", bot.step())
+        self.assertIsNone(bot.state["open"])
+
+    def test_fixed_lots_and_cross_exit(self):
+        m = FakeMT5(list(np.linspace(2000, 2030, 200)) + [2030])
+        bot = vb.VwapPaperBot(m, logdir=self.dir, clock=lambda: m.rows[-1][0] + 60, dry_run=False, lots=0.05)
+        bot.connect()
+        bot.step()
+        self.assertEqual(m.sent[-1]["volume"], 0.05)
+        m.positions = [NS(ticket=7, magic=26101, type=0, volume=0.05, price_open=2030.1, profit=5.0)]
+        t = m.rows[-1][0]
+        # price slides below the EMA but the EMA stays above the VWAP: no exit yet
+        m.rows.append((t + 180, 2027, 2027.5, 2026.5, 2027, 100)); m.bid = 2027
+        self.assertIn("holding BUY", bot.step())
+        self.assertEqual(len(m.sent), 1)
+        for i, c in enumerate(np.linspace(2026, 1990, 50)):         # EMA crosses below the VWAP: close
+            m.rows.append((t + 360 + 180 * i, c, c + 0.2, c - 0.2, c, 100))
+        m.bid = 1990
+        out = bot.step()
+        self.assertIn("closed BUY (CROSS)", out)
+        self.assertEqual(m.sent[1]["position"], 7)
+
     def test_demo_orders_refuse_real_account(self):
         with self.assertRaises(RuntimeError):
             vb.VwapPaperBot(FakeMT5([2000] * 200, mode=2), logdir=self.dir, dry_run=False).connect()
@@ -180,6 +213,7 @@ class PaperBot(unittest.TestCase):
         r = subprocess.run([sys.executable, "-m", "xauusd_agents", "vwapbot", "--help"], capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("--stop-atr", r.stdout)
+        self.assertIn("--exit", r.stdout)
 
 
 if __name__ == "__main__":

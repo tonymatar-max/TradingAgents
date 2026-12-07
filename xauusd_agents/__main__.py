@@ -40,6 +40,7 @@ def main():
     p.add_argument("--ai-model", default="auto", help="model id for --ai-review")
     p.add_argument("--lock-profit", type=float, default=0.0, help="mt5: once a position is up this many USD, move its stop to lock that profit (target unchanged; 0 = off)")
     p.add_argument("--stop-atr", type=float, default=1.5, help="vwapbot: safety stop in ATR(14) multiples")
+    p.add_argument("--exit", default="cross", choices=["cross", "signal"], help="vwapbot: close when the EMA crosses the VWAP (cross) or on the opposite signal")
     p.add_argument("--commission", type=float, default=11.0, help="vwapbot: paper commission in USD per lot, round trip")
     p.add_argument("--root", default=".", help="coach: folder that holds bots.json and the bots' log folders")
     p.add_argument("--no-download", action="store_true", help="coach: do not refresh history from MT5, use saved CSVs")
@@ -336,7 +337,8 @@ def main():
             handlers.append(TimedRotatingFileHandler(a.log_file, when="midnight", backupCount=60, encoding="utf-8"))
         logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", handlers=handlers)
         VwapPaperBot(mt5, a.symbol, a.timeframe, risk_pct=a.risk, stop_atr=a.stop_atr, logdir=a.logdir,
-                     commission_per_lot=a.commission, dry_run=not a.live_orders, magic=a.magic).run()
+                     commission_per_lot=a.commission, dry_run=not a.live_orders, magic=a.magic,
+                     lots=a.lots, exit=a.exit).run()
         return
 
     if a.cmd == "mt5":

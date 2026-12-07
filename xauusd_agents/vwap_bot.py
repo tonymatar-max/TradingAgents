@@ -4,7 +4,9 @@
 Rule (closed candles only):
   BUY  when the 9 EMA is above the day's VWAP and the candle closes above the EMA,
   SELL when the 9 EMA is below the day's VWAP and the candle closes below the EMA.
-  Hold until the opposite signal, then reverse. Safety stop 1.5 x ATR(14) from the entry.
+  One trade per EMA/VWAP cross: after a trade (won, lost or stopped) no new entry until the EMA crosses the VWAP again.
+  Exit (exit="cross", default): when the EMA crosses the VWAP against the trade. exit="signal": on the opposite signal.
+  Safety stop 1.5 x ATR(14) from the entry. Lots: fixed `lots` if set, otherwise risk % of the balance.
 VWAP restarts each broker day and is weighted by tick volume, as in the backtest. Lots come from risk % of the paper
 balance; commission is charged per lot. Results go to events.jsonl / status.json / paper_state.json for the portal.
 """
@@ -41,6 +43,15 @@ def signals(df: pd.DataFrame) -> pd.Series:
     return pd.Series(np.where(buy, 1, np.where(sell, -1, 0)), index=df.index)
 
 
+def cross_state(df: pd.DataFrame):
+    """(side of the last candle: +1 EMA above VWAP / -1 below, id of the candle where that side began)."""
+    ema, vwap = lines(df)
+    side = np.where(ema.to_numpy() > vwap.to_numpy(), 1, -1)
+    ch = np.flatnonzero(side[1:] != side[:-1])
+    start = df.index[ch[-1] + 1] if len(ch) else df.index[0]
+    return int(side[-1]), str(start)
+
+
 def atr(df: pd.DataFrame, n: int = 14) -> pd.Series:
     prev = df["close"].shift()
     tr = pd.concat([df["high"] - df["low"], (df["high"] - prev).abs(), (df["low"] - prev).abs()], axis=1).max(axis=1)
@@ -49,7 +60,11 @@ def atr(df: pd.DataFrame, n: int = 14) -> pd.Series:
 
 class VwapPaperBot:
     def __init__(self, mt5, symbol="XAUUSD", timeframe="M3", risk_pct=0.005, stop_atr=1.5, logdir="logs_vwap",
-                 commission_per_lot=11.0, bars=1500, clock=time.time, dry_run=True, magic=26101, deviation=30):
+                 commission_per_lot=11.0, bars=1500, clock=time.time, dry_run=True, magic=26101, deviation=30,
+                 lots=None, exit="cross"):
+        if exit not in ("cross", "signal"):
+            raise ValueError("exit must be 'cross' or 'signal'")
+        self.fixed_lots, self.exit = (lots or None), exit
         self.mt5, self.symbol, self.timeframe = mt5, symbol, timeframe
         self.tf = getattr(mt5, f"TIMEFRAME_{timeframe}")
         self.risk_pct, self.stop_atr, self.commission = risk_pct, stop_atr, commission_per_lot
@@ -59,7 +74,7 @@ class VwapPaperBot:
         from .events import EventLog
         self.events = EventLog(logdir)
         self.state_path = os.path.join(logdir, "paper_state.json")
-        self.state = {"open": None, "balance": None, "start_balance": None}
+        self.state = {"open": None, "balance": None, "start_balance": None, "traded_cross": None}
 
     # ---- setup / state ----------------------------------------------------
     def connect(self):
@@ -81,8 +96,8 @@ class VwapPaperBot:
         if self.state["balance"] is None:
             self.state["balance"] = self.state["start_balance"] = float(acc.balance)
         self._save()
-        log.info(("PAPER ONLY (no orders)" if self.dry_run else f"DEMO ORDERS, magic {self.magic}") + ": %s %s, VWAP + 9 EMA, risk %.1f%%, stop %.1f ATR, paper balance %.2f",
-                 self.symbol, self.timeframe, 100 * self.risk_pct, self.stop_atr, self.state["balance"])
+        log.info(("PAPER ONLY (no orders)" if self.dry_run else f"DEMO ORDERS, magic {self.magic}") + ": %s %s, VWAP + 9 EMA, %s, exit on %s, one trade per cross, stop %.1f ATR, paper balance %.2f",
+                 self.symbol, self.timeframe, self._size_text(), "EMA/VWAP cross" if self.exit == "cross" else "opposite signal", self.stop_atr, self.state["balance"])
 
     def _save(self):
         tmp = self.state_path + ".tmp"
@@ -98,15 +113,25 @@ class VwapPaperBot:
         df.index = pd.to_datetime(df["time"], unit="s")
         return df[["open", "high", "low", "close", "tick_volume"]].iloc[:-1]     # drop the forming candle
 
+    def _size_text(self):
+        return f"fixed {self.fixed_lots} lots" if self.fixed_lots else f"risk {100 * self.risk_pct:.1f}%"
+
+    def _lots(self, balance, stop_dist, info):
+        if not self.fixed_lots:
+            return lot_size(balance, self.risk_pct, stop_dist, info)
+        step = info.volume_step
+        lots = min(round(round(self.fixed_lots / step) * step, 8), info.volume_max)
+        return lots if lots >= info.volume_min else 0.0
+
     # ---- paper positions ---------------------------------------------------
     def _usd_per_price(self, info):
         return info.trade_tick_value / info.trade_tick_size
 
     def _open(self, d, price, atr_val, bar, info):
         stop_dist = self.stop_atr * atr_val
-        lots = lot_size(self.state["balance"], self.risk_pct, stop_dist, info)
+        lots = self._lots(self.state["balance"], stop_dist, info)
         if lots <= 0:
-            return "signal skipped: risk budget below broker minimum lot"
+            return "signal skipped: lot size below broker minimum"
         pos = {"dir": "BUY" if d == 1 else "SELL", "lots": lots, "entry": round(price, info.digits),
                "sl": round(price - d * stop_dist, info.digits), "tp": None, "opened_bar": str(bar),
                "risk_usd": round(lots * stop_dist * self._usd_per_price(info), 2), "risk_pct": round(100 * self.risk_pct, 2)}
@@ -145,38 +170,51 @@ class VwapPaperBot:
             log.error("Order failed: %s", res)
         return ok, res
 
-    def _live_decide(self, sig, df, bar, info, tick) -> str:
+    def _exit_due(self, held_dir, sig, side):
+        d = 1 if held_dir == "BUY" else -1
+        return side == -d if self.exit == "cross" else sig == -d
+
+    def _live_decide(self, sig, side, cross_id, df, bar, info, tick) -> str:
         m = self.mt5
         want = "BUY" if sig == 1 else "SELL"
         pos = self.live_position()
+        note = ""
         if pos is not None:
             held = "BUY" if pos.type == m.POSITION_TYPE_BUY else "SELL"
-            if held == want:
-                return f"{want} signal: already holding {held}"
+            if not self._exit_due(held, sig, side):
+                return f"holding {held}" + (f" ({want} signal)" if sig else "")
+            reason = "CROSS" if self.exit == "cross" else "REVERSE"
             ok, res = self._send({"position": pos.ticket, "volume": pos.volume,
                                   "type": m.ORDER_TYPE_SELL if held == "BUY" else m.ORDER_TYPE_BUY,
                                   "price": tick.bid if held == "BUY" else tick.ask})
             self.events.append(type="close", mode="live", strategy="vwap_ema", ticket=pos.ticket, dir=held, lots=pos.volume,
-                               entry=pos.price_open, exit=tick.bid if held == "BUY" else tick.ask, reason="REVERSE",
+                               entry=pos.price_open, exit=tick.bid if held == "BUY" else tick.ask, reason=reason,
                                pnl=round(pos.profit, 2), ok=ok)
             if not ok:
-                return f"REVERSE FAILED: could not close ticket {pos.ticket} ({res})"
-            log.info("Closed %s ticket %s on reverse signal (profit about $%.2f)", held, pos.ticket, pos.profit)
+                return f"CLOSE FAILED: could not close ticket {pos.ticket} ({res})"
+            log.info("Closed %s ticket %s (%s, profit about $%.2f)", held, pos.ticket, reason, pos.profit)
+            note = f"closed {held} ({reason}); "
+        if not sig:
+            return note + "no signal"
+        if self.state.get("traded_cross") == cross_id:
+            return note + f"{want} signal: already traded this cross"
         stop_dist = self.stop_atr * float(atr(df).iloc[-1])
         stop_dist = max(stop_dist, info.trade_stops_level * info.point)
-        lots = lot_size(m.account_info().equity, self.risk_pct, stop_dist, info)
+        lots = self._lots(m.account_info().equity, stop_dist, info)
         if lots <= 0:
-            return "signal skipped: risk budget below broker minimum lot"
+            return "signal skipped: lot size below broker minimum"
         price = tick.ask if sig == 1 else tick.bid
         sl = round(price - sig * stop_dist, info.digits)
         ok, res = self._send({"volume": lots, "type": m.ORDER_TYPE_BUY if sig == 1 else m.ORDER_TYPE_SELL, "price": price, "sl": sl})
         sigev = {"dir": want, "lots": lots, "entry": price, "sl": sl, "tp": None, "opened_bar": str(bar),
                  "risk_usd": round(lots * stop_dist * self._usd_per_price(info), 2), "risk_pct": round(100 * self.risk_pct, 2)}
         if not ok:
-            return f"ORDER FAILED {res}"
+            return note + f"ORDER FAILED {res}"
+        self.state["traded_cross"] = cross_id
+        self._save()
         self.events.append(type="signal", mode="live", strategy="vwap_ema", **sigev)
         log.info("Order placed: %s %s %s @ %s SL %s [risk $%.0f]", want, lots, self.symbol, price, sl, sigev["risk_usd"])
-        return f"PLACED {want} {lots} @ {price} SL {sl}"
+        return note + f"PLACED {want} {lots} @ {price} SL {sl}"
 
     def check_stop(self, tick, info, df=None):
         """Every poll with the live price; also the candles since the entry, in case the bot was not polling."""
@@ -220,26 +258,36 @@ class VwapPaperBot:
         if self.clock() + snapped - bar.timestamp() > 3 * bar_s:
             return "stale candle (market closed?) - skipped"
         sig = int(signals(df).iloc[-1])
+        side, cross_id = cross_state(df)
         if not self.dry_run:
-            return self._live_decide(sig, df, bar, info, tick) if sig else "no signal"
+            return self._live_decide(sig, side, cross_id, df, bar, info, tick)
         self.check_stop(tick, info, df)
         p = self.state["open"]
-        if not sig:
-            return "no signal" + (f", holding {p['dir']}" if p else "")
-        want = "BUY" if sig == 1 else "SELL"
-        if p and p["dir"] == want:
-            return f"{want} signal: already holding {want}"
-        price = tick.ask if sig == 1 else tick.bid
+        note = ""
         if p:
-            self._close(tick.bid if p["dir"] == "BUY" else tick.ask, "REVERSE", info, bar)
-        return self._open(sig, price, float(atr(df).iloc[-1]), bar, info)
+            if not self._exit_due(p["dir"], sig, side):
+                return f"holding {p['dir']}"
+            reason = "CROSS" if self.exit == "cross" else "REVERSE"
+            self._close(tick.bid if p["dir"] == "BUY" else tick.ask, reason, info, bar)
+            note = f"closed {p['dir']} ({reason}); "
+        if not sig:
+            return note + "no signal"
+        want = "BUY" if sig == 1 else "SELL"
+        if self.state.get("traded_cross") == cross_id:
+            return note + f"{want} signal: already traded this cross"
+        out = self._open(sig, tick.ask if sig == 1 else tick.bid, float(atr(df).iloc[-1]), bar, info)
+        if self.state["open"]:
+            self.state["traded_cross"] = cross_id
+            self._save()
+        return note + out
 
     def _status(self, last_status, df=None):
         try:
             acc = self.mt5.account_info()
             self.events.write_status(
                 mode="PAPER (VWAP + 9 EMA, no orders)" if self.dry_run else "LIVE ORDERS (demo) VWAP + 9 EMA", symbol=self.symbol, last_bar=str(self.last_bar), last_status=last_status,
-                settings={"magic": self.magic, "timeframe": self.timeframe, "strategy": "VWAP + 9 EMA stop-and-reverse", "risk": self.risk_pct,
+                settings={"magic": self.magic, "timeframe": self.timeframe, "strategy": "VWAP + 9 EMA, one trade per cross", "risk": self.risk_pct,
+                          "lots": self.fixed_lots, "exit": self.exit,
                           "stop_atr": self.stop_atr, "commission_per_lot": self.commission},
                 balance=self.state["balance"] if self.dry_run else getattr(acc, "balance", None),
                 equity=self.state["balance"] if self.dry_run else getattr(acc, "equity", None), magic=self.magic,
