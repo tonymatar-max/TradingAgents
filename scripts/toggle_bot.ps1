@@ -35,7 +35,7 @@ function Apply($bot) {
     if (-not $local.python) { Write-Host "Saved. Not installed on this machine yet: run SETUP.bat or scripts\install_services.ps1."; return }
     $cfg = Get-Bots $local
     $p = $cfg.paper | Where-Object { $_.name -eq $bot }
-    if ($p) { Install-PaperBot $p $local.python $local.live; return }       # re-registers with the current lots/on
+    if ($p) { Update-PaperBot $p $local.python $local.live; return }        # rewrites the launcher with the current lots, restarts
     $b = $cfg.bots | Where-Object { $_.name -eq $bot }
     if (Get-ScheduledTask -TaskName "Svc-$bot" -ErrorAction SilentlyContinue) { Set-SvcState $bot $b.on }
     else { Install-Bot $b $cfg $local.python $local.live }

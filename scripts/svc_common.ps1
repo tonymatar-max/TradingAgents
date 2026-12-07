@@ -123,13 +123,26 @@ function Set-SvcState($name, $enabled) {
 }
 
 # Strategy bots (vwapbot): demo orders only when SETUP runs in live mode AND the bot has "live": true; otherwise paper.
-function Install-PaperBot($b, $py, $live) {
+function Write-PaperLauncher($b, $py, $live) {
     $logdir = Join-Path $Root $b.logdir
     $flags = "--symbol $($b.symbol) --timeframe $($b.timeframe) --risk $($b.risk) --stop-atr $($b.stop_atr) --magic $($b.magic) " +
              "--logdir `"$logdir`" --log-file `"$logdir\bot.log`"" + $(if ($live -and $b.live) { " --live-orders" } else { "" }) +
              $(if ($b.lots) { " --lots $($b.lots)" } else { "" }) + $(if ($b.exit) { " --exit $($b.exit)" } else { "" })
-    $launcher = Write-Launcher $b.name $logdir "& `"$py`" -m xauusd_agents vwapbot $flags"
-    Register-Svc $b.name $launcher $b.on $true
+    return Write-Launcher $b.name $logdir "& `"$py`" -m xauusd_agents vwapbot $flags"
+}
+
+function Install-PaperBot($b, $py, $live) {
+    Register-Svc $b.name (Write-PaperLauncher $b $py $live) $b.on $true
+}
+
+# From the portal (not elevated): re-registering a task SETUP made as admin is "Access denied". The task already runs
+# this launcher file, so rewrite the file and restart the bot instead.
+function Update-PaperBot($b, $py, $live) {
+    if (-not (Get-ScheduledTask -TaskName "Svc-$($b.name)" -ErrorAction SilentlyContinue)) { Install-PaperBot $b $py $live; return }
+    Write-PaperLauncher $b $py $live | Out-Null
+    Stop-ScheduledTask -TaskName "Svc-$($b.name)" -ErrorAction SilentlyContinue
+    Stop-SvcProcesses $b.name
+    Set-SvcState $b.name $b.on
 }
 
 function Install-Bot($b, $cfg, $py, $live) {
