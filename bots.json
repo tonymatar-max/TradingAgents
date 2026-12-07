@@ -1,15 +1,17 @@
 {
-  "_readme": "Committee bots (9 of 10 agents must agree). Switch one with: powershell -ExecutionPolicy Bypass -File scripts\\toggle_bot.ps1 -Name GBPUSD -Off  (or -On). 'evidence' = earlier H1 backtest with Exness costs, profit factor train / test (above 1 = profitable). DEMO only.",
+  "_readme": "Committee bots (9 of 10 agents must agree; a bot's own \"threshold\" / \"htf_min\" overrides that). Switch one with: powershell -ExecutionPolicy Bypass -File scripts\\toggle_bot.ps1 -Name GBPUSD -Off  (or -On). 'evidence' = earlier H1 backtest with Exness costs, profit factor train / test (above 1 = profitable). DEMO only.",
   "risk": 0.01,
   "threshold": 0.9,
   "lock_usd": 20,
   "paper_bots": [
     {"name": "VwapM3", "symbol": "XAUUSD", "timeframe": "M3", "risk": 0.005, "lots": 0.05, "exit": "cross", "stop_atr": 1.5, "logdir": "logs_vwap_m3", "magic": 26101, "live": true, "enabled": true, "evidence": "one trade per EMA/VWAP cross, exit on the cross: PF 1.32 / 1.24, 2026 PF 1.32"},
-    {"name": "VwapM5", "symbol": "XAUUSD", "timeframe": "M5", "risk": 0.005, "lots": 0.05, "exit": "cross", "stop_atr": 1.5, "logdir": "logs_vwap_m5", "magic": 26102, "live": true, "enabled": true, "evidence": "one trade per EMA/VWAP cross, exit on the cross: PF 1.21 / 1.32, 2026 PF 1.36"}
+    {"name": "VwapM5", "symbol": "XAUUSD", "timeframe": "M5", "risk": 0.005, "lots": 0.05, "exit": "cross", "stop_atr": 1.5, "logdir": "logs_vwap_m5", "magic": 26102, "live": true, "enabled": true, "evidence": "one trade per EMA/VWAP cross, exit on the cross: PF 1.21 / 1.32, 2026 PF 1.36"},
+    {"name": "Opt64",  "strategy": "opt64", "symbol": "USTEC",  "timeframe": "M15", "lots": 0.1,  "logdir": "logs_opt64",    "magic": 26201, "live": true, "enabled": true, "evidence": "video strategy (Range Filter + RSI + Waddah Attar, long only): PF 2.21 / 1.40, 2026 PF 1.15, 120 trades in 3 years"},
+    {"name": "XagSR",  "strategy": "sr",    "symbol": "XAGUSD", "timeframe": "M30", "lots": 0.02, "logdir": "logs_xag_sr",   "magic": 26202, "live": true, "enabled": true, "evidence": "H4 levels + M30 break, retest limit: PF 1.22 / 1.77, best of 8 variants tried (flattering)"}
   ],
   "bots": [
     {"name": "USTEC",  "symbol": "USTEC",  "sl_atr": 1.5, "tp_atr": 2.0, "magic": 26005, "logdir": "logs_ustec",   "enabled": true,  "evidence": "PF 1.15 / 1.20, passed both halves"},
-    {"name": "GoldV2", "symbol": "XAUUSD", "sl_atr": 1.0, "tp_atr": 3.0, "magic": 26006, "logdir": "logs_gold_v2", "enabled": true,  "evidence": "PF 1.62 / 1.02, weak since July"},
+    {"name": "GoldV2", "symbol": "XAUUSD", "sl_atr": 1.0, "tp_atr": 3.0, "magic": 26006, "logdir": "logs_gold_v2", "enabled": true,  "threshold": 1.0, "htf_min": 6, "evidence": "10/10 agents + H4 filter 6, with slippage and $20 lock: PF 1.50 / 1.64"},
     {"name": "XAGUSD", "symbol": "XAGUSD", "sl_atr": 1.5, "tp_atr": 2.0, "magic": 26011, "logdir": "logs_xagusd",  "enabled": true,  "evidence": "PF 1.09 / 1.07, thin edge"},
     {"name": "GBPUSD", "symbol": "GBPUSD", "sl_atr": 1.5, "tp_atr": 4.0, "magic": 26012, "logdir": "logs_gbpusd",  "enabled": true,  "evidence": "PF 1.13 / 1.15, passed both halves"},
     {"name": "NVDA",   "symbol": "NVDA",   "sl_atr": 1.5, "tp_atr": 2.0, "magic": 26013, "logdir": "logs_nvda",    "enabled": true,  "evidence": "PF 1.01 / 1.10, barely break-even"},

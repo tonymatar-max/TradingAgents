@@ -20,7 +20,7 @@ function Get-View {
     }
     foreach ($b in $cfg.paper) {
         $t = Get-ScheduledTask -TaskName "Svc-$($b.name)" -ErrorAction SilentlyContinue
-        [pscustomobject]@{ name = $b.name; symbol = $b.symbol; on = [bool]$b.on; strategy = "VWAP + 9 EMA"; timeframe = $b.timeframe
+        [pscustomobject]@{ name = $b.name; symbol = $b.symbol; on = [bool]$b.on; strategy = $(if ($b.strategy) { "setup $($b.strategy)" } else { "VWAP + 9 EMA" }); timeframe = $b.timeframe
                            lots = $(if ($b.lots) { [double]$b.lots } else { 0 }); risk = $b.risk; exit = $b.exit; magic = $b.magic
                            logdir = $b.logdir; evidence = $b.evidence; added = $false
                            task = $(if ($t) { [string]$t.State } else { "not installed" }) }

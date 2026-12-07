@@ -63,12 +63,17 @@ if ($mt5) {
 
 foreach ($b in $cfg.bots) {
     Install-Bot $b $cfg $py $local.live
-    Write-Host ("Svc-{0,-8}: {1,-3}  {2} 9/10, stop {3} ATR, target {4} ATR, magic {5}   ({6})" -f $b.name, $(if ($b.on) {"ON"} else {"off"}), $b.symbol, $b.sl_atr, $b.tp_atr, $b.magic, $b.evidence)
+    $votes = "$([int](10 * $(if ($b.threshold) { $b.threshold } else { $cfg.threshold })))/10" + $(if ($b.htf_min) { " + H4 $($b.htf_min)" } else { "" })
+    Write-Host ("Svc-{0,-8}: {1,-3}  {2} {7}, stop {3} ATR, target {4} ATR, magic {5}   ({6})" -f $b.name, $(if ($b.on) {"ON"} else {"off"}), $b.symbol, $b.sl_atr, $b.tp_atr, $b.magic, $b.evidence, $votes)
 }
 
 foreach ($b in $cfg.paper) {
     Install-PaperBot $b $py $local.live
     $how = if ($local.live -and $b.live) { "DEMO ORDERS, magic $($b.magic)" } else { "PAPER (no orders)" }
+    if ($b.strategy) {
+        Write-Host ("Svc-{0,-8}: {1,-3}  {2} {3} setup '{4}', {5}, {6} lots   ({7})" -f $b.name, $(if ($b.on) {"ON"} else {"off"}), $b.symbol, $b.timeframe, $b.strategy, $how, $b.lots, $b.evidence)
+        continue
+    }
     Write-Host ("Svc-{0,-8}: {1,-3}  {2} {3} VWAP + 9 EMA once per cross, exit {7}, {4}, {5}   ({6})" -f $b.name, $(if ($b.on) {"ON"} else {"off"}), $b.symbol, $b.timeframe, $how, $(if ($b.lots) { "$($b.lots) lots" } else { "risk $(100 * $b.risk)%" }), $b.evidence, $(if ($b.exit) { $b.exit } else { "cross" }))
 }
 

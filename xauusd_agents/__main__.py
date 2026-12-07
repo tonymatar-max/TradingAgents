@@ -13,7 +13,7 @@ from .data import load_csv, synthetic_xauusd
 
 def main():
     p = argparse.ArgumentParser(prog="xauusd_agents")
-    p.add_argument("cmd", choices=["demo", "backtest", "signal", "mt5", "export", "optimize", "news", "tfscan", "confluence", "servertime", "newsbrief", "portal", "agentstats", "parity", "reportcheck", "aireport", "lossreport", "walkforward", "coach", "vwapbot"])
+    p.add_argument("cmd", choices=["demo", "backtest", "signal", "mt5", "export", "optimize", "news", "tfscan", "confluence", "servertime", "newsbrief", "portal", "agentstats", "parity", "reportcheck", "aireport", "lossreport", "walkforward", "coach", "vwapbot", "setupbot"])
     p.add_argument("--csv", help="OHLC csv (time,open,high,low,close)")
     p.add_argument("--threshold", type=float, default=0.8, help="fraction of agents that must agree")
     p.add_argument("--risk", type=float, default=0.01)
@@ -41,6 +41,7 @@ def main():
     p.add_argument("--lock-profit", type=float, default=0.0, help="mt5: once a position is up this many USD, move its stop to lock that profit (target unchanged; 0 = off)")
     p.add_argument("--stop-atr", type=float, default=1.5, help="vwapbot: safety stop in ATR(14) multiples")
     p.add_argument("--exit", default="cross", choices=["cross", "signal"], help="vwapbot: close when the EMA crosses the VWAP (cross) or on the opposite signal")
+    p.add_argument("--strategy", choices=["opt64", "sr"], help="setupbot: opt64 (USTEC M15 long only) or sr (XAGUSD M30, H4 levels)")
     p.add_argument("--commission", type=float, default=11.0, help="vwapbot: paper commission in USD per lot, round trip")
     p.add_argument("--root", default=".", help="coach: folder that holds bots.json and the bots' log folders")
     p.add_argument("--no-download", action="store_true", help="coach: do not refresh history from MT5, use saved CSVs")
@@ -319,6 +320,27 @@ def main():
     if a.cmd == "export":
         from .mt5_export import export_csv
         export_csv(a.symbol, a.timeframe, a.start, a.end, a.out, scale=a.agent_scale)
+        return
+
+    if a.cmd == "setupbot":
+        import logging
+        import os
+        import sys
+        from logging.handlers import TimedRotatingFileHandler
+        if not a.strategy:
+            raise SystemExit("setupbot needs --strategy opt64 or --strategy sr")
+        try:
+            import MetaTrader5 as mt5
+        except ImportError:
+            raise SystemExit("Install with: pip install MetaTrader5   (Windows only, MT5 terminal must be open)")
+        from .setup_bot import SetupBot
+        handlers = [logging.StreamHandler(sys.stdout)]
+        if a.log_file:
+            os.makedirs(os.path.dirname(os.path.abspath(a.log_file)), exist_ok=True)
+            handlers.append(TimedRotatingFileHandler(a.log_file, when="midnight", backupCount=60, encoding="utf-8"))
+        logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", handlers=handlers)
+        SetupBot(mt5, a.strategy, a.symbol, a.timeframe, lots=a.lots, risk_pct=a.risk, magic=a.magic,
+                 logdir=a.logdir or f"logs_setup_{a.strategy}", dry_run=not a.live_orders).run()
         return
 
     if a.cmd == "vwapbot":

@@ -55,7 +55,8 @@ def bot_summary(root: str, name: str) -> dict:
             "paused": s.get("paused"), "balance": st.get("balance"), "equity": st.get("equity"),
             "last_bar": st.get("last_bar"), "last_status": st.get("last_status"), "paper_open": st.get("paper_open"),
             "bid": price.get("bid"), "ask": price.get("ask"), "updated_age_s": round(age),
-            "running": age < STALE_AFTER_S, "strategy": s.get("strategy"), "risk": s.get("risk"), "lots": s.get("lots"), "exit": s.get("exit")}
+            "running": age < STALE_AFTER_S, "strategy": s.get("strategy"), "risk": s.get("risk"), "lots": s.get("lots"), "exit": s.get("exit"),
+            "setup": s.get("setup")}
 
 
 def read_events(path: str, limit: int = 3000) -> list[dict]:
@@ -81,7 +82,25 @@ def bot_detail(root: str, name: str, bars: int = 150) -> dict:
     summ = bot_summary(root, name)
     out = {"bot": summ, "agents": [], "candles": [], "events": []}
     csv = os.path.join(d, "live_candles.csv")
-    if summ.get("strategy") and os.path.isfile(csv):         # a single-strategy paper bot (vwapbot): its own signal, no committee
+    if summ.get("setup") and os.path.isfile(csv):            # a rule-based setup bot (setupbot): its own setups, no committee
+        import pandas as pd
+        from xauusd_agents import strategies as S
+        df = pd.read_csv(csv, parse_dates=["time"]).set_index("time")
+        tail = df.iloc[-bars:]
+        out["candles"] = [{"t": str(t), "o": r.open, "h": r.high, "l": r.low, "c": r.close} for t, r in tail.iterrows()]
+        if summ["setup"] == "opt64":
+            v = [1 if x else 0 for x in S.opt64_frame(df)["sig"].iloc[-bars:]]
+        else:
+            h4 = df.resample("4h").agg({"open": "first", "high": "max", "low": "min", "close": "last"}).dropna()
+            lv = S.h4_levels(h4) if len(h4) > 12 else ([], [])
+            v = [(lambda s: s.dir if s else 0)(S.sr_setup(df, h4, i, levels=lv)) if i > 40 else 0
+                 for i in range(len(df) - len(tail), len(df))]
+        out["agents"] = [{"name": summ["setup"], "info": summ.get("strategy") or "", "votes": v, "now": v[-1] if v else 0}]
+        out["buy_count"] = [10 if x == 1 else 0 for x in v]
+        out["sell_count"] = [10 if x == -1 else 0 for x in v]
+        out["signal"] = v
+        summ["votes_needed"] = 10
+    elif summ.get("strategy") and os.path.isfile(csv):         # a single-strategy paper bot (vwapbot): its own signal, no committee
         import pandas as pd
         from xauusd_agents.vwap_bot import signals
         df = pd.read_csv(csv, parse_dates=["time"]).set_index("time")

@@ -127,6 +127,12 @@ function Set-SvcState($name, $enabled) {
 # Strategy bots (vwapbot): demo orders only when SETUP runs in live mode AND the bot has "live": true; otherwise paper.
 function Write-PaperLauncher($b, $py, $live) {
     $logdir = Join-Path $Root $b.logdir
+    if ($b.strategy) {           # rule-based setup bot (strategies.py): opt64 / sr
+        $flags = "--strategy $($b.strategy) --symbol $($b.symbol) --timeframe $($b.timeframe) --magic $($b.magic) " +
+                 "--logdir `"$logdir`" --log-file `"$logdir\bot.log`"" + $(if ($live -and $b.live) { " --live-orders" } else { "" }) +
+                 $(if ($b.lots) { " --lots $($b.lots)" } else { "" })
+        return Write-Launcher $b.name $logdir "& `"$py`" -m xauusd_agents setupbot $flags"
+    }
     $flags = "--symbol $($b.symbol) --timeframe $($b.timeframe) --risk $($b.risk) --stop-atr $($b.stop_atr) --magic $($b.magic) " +
              "--logdir `"$logdir`" --log-file `"$logdir\bot.log`"" + $(if ($live -and $b.live) { " --live-orders" } else { "" }) +
              $(if ($b.lots) { " --lots $($b.lots)" } else { "" }) + $(if ($b.exit) { " --exit $($b.exit)" } else { "" })
@@ -152,7 +158,9 @@ function Update-PaperBot($b, $py, $live) {
 
 function Install-Bot($b, $cfg, $py, $live) {
     $logdir = Join-Path $Root $b.logdir
-    $flags = "--symbol $($b.symbol) --timeframe H1 --threshold $($cfg.threshold) --sl-atr $($b.sl_atr) --tp-atr $($b.tp_atr) " +
+    $thr = if ($b.threshold) { $b.threshold } else { $cfg.threshold }      # per-bot votes, e.g. GoldV2 10/10
+    $flags = "--symbol $($b.symbol) --timeframe H1 --threshold $thr --sl-atr $($b.sl_atr) --tp-atr $($b.tp_atr) " +
+             $(if ($b.htf_min) { "--htf-min $($b.htf_min) " } else { "" }) +
              "--risk $($cfg.risk) --lock-profit $($cfg.lock_usd) --magic $($b.magic) --logdir `"$logdir`" --log-file `"$logdir\bot.log`"" + $(if ($live) { " --live-orders" } else { "" })
     $launcher = Write-Launcher $b.name $logdir "& `"$py`" -m xauusd_agents mt5 $flags"
     Register-Svc $b.name $launcher $b.on $true
