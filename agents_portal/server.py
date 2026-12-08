@@ -25,7 +25,7 @@ from xauusd_agents.agents import default_agents  # noqa: E402
 from xauusd_agents import coach, notify  # noqa: E402
 from xauusd_agents.data import load_csv  # noqa: E402
 
-STALE_AFTER_S = 2 * 3600  # an H1 bot updates at least every hour
+STALE_AFTER_S = 600  # every bot writes status.json on each poll (every 15-60 s), so 10 min of silence = stopped
 
 
 def _read_json(path):
