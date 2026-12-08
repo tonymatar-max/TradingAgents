@@ -52,6 +52,35 @@ def cross_state(df: pd.DataFrame):
     return int(side[-1]), str(start)
 
 
+def swing_gate(df: pd.DataFrame, sig: int, k: int, within: int) -> str | None:
+    """Swing-break filter (optional): the EMA/VWAP cross must come with a close beyond the last swing high (buy) or
+    swing low (sell), within `within` candles of the cross, before or after. Swing = pivot with k candles each side,
+    known only k candles later. Returns None when the entry is allowed, else the reason it is not."""
+    h, l, c = (df[x].to_numpy() for x in ("high", "low", "close"))
+    n = len(c)
+    ema, vwap = lines(df)
+    side = np.where(ema.to_numpy() > vwap.to_numpy(), 1, -1)
+    ch = np.flatnonzero(side[1:] != side[:-1])
+    tc = ch[-1] + 1 if len(ch) else 0
+    if n - 1 - tc > within:
+        return f"no swing break within {within} candles of the cross"
+    hs = pd.Series(h).rolling(2 * k + 1, center=True).max().to_numpy()
+    ls = pd.Series(l).rolling(2 * k + 1, center=True).min().to_numpy()
+    lvl, last = np.nan, np.nan
+    prev_lvl = np.nan
+    for t in range(n):
+        j = t - k
+        if j >= k and ((h[j] == hs[j]) if sig == 1 else (l[j] == ls[j])):
+            lvl = h[j] if sig == 1 else l[j]
+        if t > 0 and not np.isnan(lvl) and not np.isnan(prev_lvl):
+            if (c[t] > lvl and c[t - 1] <= prev_lvl) if sig == 1 else (c[t] < lvl and c[t - 1] >= prev_lvl):
+                last = t
+        prev_lvl = lvl
+    if np.isnan(last) or last < tc - within:
+        return "waiting for a swing " + ("high" if sig == 1 else "low") + " break"
+    return None
+
+
 def atr(df: pd.DataFrame, n: int = 14) -> pd.Series:
     prev = df["close"].shift()
     tr = pd.concat([df["high"] - df["low"], (df["high"] - prev).abs(), (df["low"] - prev).abs()], axis=1).max(axis=1)
@@ -61,10 +90,11 @@ def atr(df: pd.DataFrame, n: int = 14) -> pd.Series:
 class VwapPaperBot:
     def __init__(self, mt5, symbol="XAUUSD", timeframe="M3", risk_pct=0.005, stop_atr=1.5, logdir="logs_vwap",
                  commission_per_lot=11.0, bars=1500, clock=time.time, dry_run=True, magic=26101, deviation=30,
-                 lots=None, exit="cross"):
+                 lots=None, exit="cross", swing_k=0, swing_within=3):
         if exit not in ("cross", "signal"):
             raise ValueError("exit must be 'cross' or 'signal'")
         self.fixed_lots, self.exit = (lots or None), exit
+        self.swing_k, self.swing_within = int(swing_k or 0), int(swing_within)
         self.mt5, self.symbol, self.timeframe = mt5, symbol, timeframe
         self.tf = getattr(mt5, f"TIMEFRAME_{timeframe}")
         self.risk_pct, self.stop_atr, self.commission = risk_pct, stop_atr, commission_per_lot
@@ -96,8 +126,9 @@ class VwapPaperBot:
         if self.state["balance"] is None:
             self.state["balance"] = self.state["start_balance"] = float(acc.balance)
         self._save()
-        log.info(("PAPER ONLY (no orders)" if self.dry_run else f"DEMO ORDERS, magic {self.magic}") + ": %s %s, VWAP + 9 EMA, %s, exit on %s, one trade per cross, stop %.1f ATR, paper balance %.2f",
-                 self.symbol, self.timeframe, self._size_text(), "EMA/VWAP cross" if self.exit == "cross" else "opposite signal", self.stop_atr, self.state["balance"])
+        log.info(("PAPER ONLY (no orders)" if self.dry_run else f"DEMO ORDERS, magic {self.magic}") + ": %s %s, VWAP + 9 EMA, %s, exit on %s, one trade per cross%s, stop %.1f ATR, paper balance %.2f",
+                 self.symbol, self.timeframe, self._size_text(), "EMA/VWAP cross" if self.exit == "cross" else "opposite signal",
+                 f", needs a swing break (k={self.swing_k}) within {self.swing_within} candles" if self.swing_k else "", self.stop_atr, self.state["balance"])
 
     def _save(self):
         tmp = self.state_path + ".tmp"
@@ -204,6 +235,8 @@ class VwapPaperBot:
             return note + "no signal"
         if self.state.get("traded_cross") == cross_id:
             return note + f"{want} signal: already traded this cross"
+        if self.swing_k and (why := swing_gate(df, sig, self.swing_k, self.swing_within)):
+            return note + f"{want} signal: {why}"
         stop_dist = self.stop_atr * float(atr(df).iloc[-1])
         stop_dist = max(stop_dist, info.trade_stops_level * info.point)
         lots = self._lots(m.account_info().equity, stop_dist, info)
@@ -282,6 +315,8 @@ class VwapPaperBot:
         want = "BUY" if sig == 1 else "SELL"
         if self.state.get("traded_cross") == cross_id:
             return note + f"{want} signal: already traded this cross"
+        if self.swing_k and (why := swing_gate(df, sig, self.swing_k, self.swing_within)):
+            return note + f"{want} signal: {why}"
         out = self._open(sig, tick.ask if sig == 1 else tick.bid, float(atr(df).iloc[-1]), bar, info)
         if self.state["open"]:
             self.state["traded_cross"] = cross_id
@@ -294,7 +329,7 @@ class VwapPaperBot:
             self.events.write_status(
                 mode="PAPER (VWAP + 9 EMA, no orders)" if self.dry_run else "LIVE ORDERS (demo) VWAP + 9 EMA", symbol=self.symbol, last_bar=str(self.last_bar), last_status=last_status,
                 settings={"magic": self.magic, "timeframe": self.timeframe, "strategy": "VWAP + 9 EMA, one trade per cross", "risk": self.risk_pct,
-                          "lots": self.fixed_lots, "exit": self.exit,
+                          "lots": self.fixed_lots, "exit": self.exit, "swing_k": self.swing_k, "swing_within": self.swing_within,
                           "stop_atr": self.stop_atr, "commission_per_lot": self.commission},
                 balance=self.state["balance"] if self.dry_run else getattr(acc, "balance", None),
                 equity=self.state["balance"] if self.dry_run else getattr(acc, "equity", None), magic=self.magic,

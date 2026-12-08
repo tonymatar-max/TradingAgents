@@ -6,6 +6,7 @@
   "paper_bots": [
     {"name": "VwapM3", "symbol": "XAUUSD", "timeframe": "M3", "risk": 0.005, "lots": 0.05, "exit": "cross", "stop_atr": 1.5, "logdir": "logs_vwap_m3", "magic": 26101, "live": true, "enabled": true, "evidence": "one trade per EMA/VWAP cross, exit on the cross: PF 1.32 / 1.24, 2026 PF 1.32"},
     {"name": "VwapM5", "symbol": "XAUUSD", "timeframe": "M5", "risk": 0.005, "lots": 0.05, "exit": "cross", "stop_atr": 1.5, "logdir": "logs_vwap_m5", "magic": 26102, "live": true, "enabled": true, "evidence": "one trade per EMA/VWAP cross, exit on the cross: PF 1.21 / 1.32, 2026 PF 1.36"},
+    {"name": "VwapM3Swing", "symbol": "XAUUSD", "timeframe": "M3", "risk": 0.005, "lots": 0.05, "exit": "cross", "stop_atr": 1.5, "swing_k": 3, "swing_within": 3, "logdir": "logs_vwap_m3_swing", "magic": 26103, "live": true, "enabled": true, "evidence": "trial: M3 VWAP cross + swing break (k 3, within 3 candles): PF 1.58 / 1.30, 2026 PF 1.44; worse on M5, best of 9 (flattering)"},
     {"name": "Opt64",  "strategy": "opt64", "symbol": "USTEC",  "timeframe": "M15", "lots": 0.1,  "logdir": "logs_opt64",    "magic": 26201, "live": true, "enabled": true, "evidence": "video strategy (Range Filter + RSI + Waddah Attar, long only): PF 2.21 / 1.40, 2026 PF 1.15, 120 trades in 3 years"},
     {"name": "XagSR",  "strategy": "sr",    "symbol": "XAGUSD", "timeframe": "M30", "lots": 0.02, "logdir": "logs_xag_sr",   "magic": 26202, "live": true, "enabled": true, "evidence": "H4 levels + M30 break, retest limit: PF 1.22 / 1.77, best of 8 variants tried (flattering)"}
   ],

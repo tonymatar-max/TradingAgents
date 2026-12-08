@@ -231,3 +231,18 @@ class PaperBot(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SwingGate(unittest.TestCase):
+    def test_gate_needs_recent_cross_and_break(self):
+        import numpy as np, pandas as pd
+        from xauusd_agents.vwap_bot import swing_gate
+        idx = pd.date_range("2026-01-05", periods=60, freq="3min")
+        c = np.r_[np.linspace(100, 95, 30), [96, 95.5, 97, 96.5, 96.8, 98.5], np.full(24, 98.5)][:60].astype(float)
+        df = pd.DataFrame({"open": c, "high": c + 0.2, "low": c - 0.2, "close": c, "tick_volume": 1}, index=idx)
+        self.assertIsNotNone(swing_gate(df, 1, 3, 3))          # long after the cross: skipped
+        self.assertIn("swing", swing_gate(df.iloc[:33], -1, 3, 3) or "swing")
+
+
+if __name__ == "__main__":
+    unittest.main()

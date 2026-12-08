@@ -135,7 +135,8 @@ function Write-PaperLauncher($b, $py, $live) {
     }
     $flags = "--symbol $($b.symbol) --timeframe $($b.timeframe) --risk $($b.risk) --stop-atr $($b.stop_atr) --magic $($b.magic) " +
              "--logdir `"$logdir`" --log-file `"$logdir\bot.log`"" + $(if ($live -and $b.live) { " --live-orders" } else { "" }) +
-             $(if ($b.lots) { " --lots $($b.lots)" } else { "" }) + $(if ($b.exit) { " --exit $($b.exit)" } else { "" })
+             $(if ($b.lots) { " --lots $($b.lots)" } else { "" }) + $(if ($b.exit) { " --exit $($b.exit)" } else { "" }) +
+             $(if ($b.swing_k) { " --swing-k $($b.swing_k) --swing-within $($b.swing_within)" } else { "" })
     return Write-Launcher $b.name $logdir "& `"$py`" -m xauusd_agents vwapbot $flags"
 }
 

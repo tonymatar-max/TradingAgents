@@ -42,6 +42,8 @@ def main():
     p.add_argument("--stop-atr", type=float, default=1.5, help="vwapbot: safety stop in ATR(14) multiples")
     p.add_argument("--exit", default="cross", choices=["cross", "signal"], help="vwapbot: close when the EMA crosses the VWAP (cross) or on the opposite signal")
     p.add_argument("--strategy", choices=["opt64", "sr"], help="setupbot: opt64 (USTEC M15 long only) or sr (XAGUSD M30, H4 levels)")
+    p.add_argument("--swing-k", type=int, default=0, help="vwapbot: also need a close beyond the last swing high/low (pivot with k candles each side); 0 = off")
+    p.add_argument("--swing-within", type=int, default=3, help="vwapbot: the swing break must be within this many candles of the cross")
     p.add_argument("--commission", type=float, default=11.0, help="vwapbot: paper commission in USD per lot, round trip")
     p.add_argument("--root", default=".", help="coach: folder that holds bots.json and the bots' log folders")
     p.add_argument("--no-download", action="store_true", help="coach: do not refresh history from MT5, use saved CSVs")
@@ -369,7 +371,7 @@ def main():
         logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", handlers=handlers)
         VwapPaperBot(mt5, a.symbol, a.timeframe, risk_pct=a.risk, stop_atr=a.stop_atr, logdir=a.logdir,
                      commission_per_lot=a.commission, dry_run=not a.live_orders, magic=a.magic,
-                     lots=a.lots, exit=a.exit).run()
+                     lots=a.lots, exit=a.exit, swing_k=a.swing_k, swing_within=a.swing_within).run()
         return
 
     if a.cmd == "mt5":
