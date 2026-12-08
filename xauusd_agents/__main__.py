@@ -326,12 +326,7 @@ def main():
 
     if a.cmd == "notifytest":
         from . import notify
-        cfg = notify.config()
-        if not cfg:
-            print("Email not configured: set NOTIFY_SMTP_HOST, NOTIFY_SMTP_USER, NOTIFY_SMTP_PASSWORD (and NOTIFY_TO).")
-            return
-        err = notify._send(cfg, "[test] trading bot email works", "If you can read this, trade-open emails will arrive.")
-        print(f"FAILED via {cfg['host']}:{cfg['port']}: {err}" if err else f"Sent a test email to {', '.join(cfg['to'])}.")
+        print(notify.send_test())
         return
     if a.cmd == "setupbot":
         import logging

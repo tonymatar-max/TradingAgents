@@ -35,3 +35,19 @@ class Notify(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Settings(unittest.TestCase):
+    def test_save_mask_and_use(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {}, clear=False):
+            for k in ENV: os.environ.pop(k, None)
+            notify.save_settings(d, enabled=True, host="smtp.gmail.com", port=587, user="bot@example.test",
+                                 to="a@example.test, b@example.test", paper=False, password="abcd efgh")
+            pub = notify.public_settings(d)
+            self.assertTrue(pub["pw_saved"]); self.assertNotIn("abcd", json.dumps(pub))
+            self.assertNotIn("abcd", open(os.path.join(d, notify.SETTINGS)).read())
+            cfg = notify.config(root=d)
+            self.assertEqual((cfg["password"], cfg["to"], cfg["paper"]), ("abcd efgh", ["a@example.test", "b@example.test"], False))
+            notify.save_settings(d, enabled=False)
+            self.assertIsNone(notify.config(root=d))
+            self.assertRaises(ValueError, notify.save_settings, d, to="not-an-email")

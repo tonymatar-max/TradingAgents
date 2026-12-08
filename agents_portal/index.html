@@ -72,6 +72,7 @@ th{color:var(--muted);font-weight:600;border-top:0}
   <span class="right" id="clock"></span>
   <button id="coachBtn" class="btn">Suggestions</button>
   <button id="instBtn" class="btn">Instruments</button>
+  <button id="mailBtn" class="btn">Email</button>
 </header>
 <div class="wrap">
   <div class="bots" id="bots"></div>
@@ -87,6 +88,23 @@ th{color:var(--muted);font-weight:600;border-top:0}
       <span class="muted" style="font-size:12px">An added instrument has no backtest behind it: treat it as a demo experiment.</span>
     </form>
     <div id="instMsg" style="margin-top:8px"></div>
+  </div>
+  <div class="card" id="mailPanel" style="display:none;margin-bottom:14px">
+    <h2>Email when a bot opens a trade</h2>
+    <div class="muted" style="font-size:12px;margin-bottom:8px">Use an app password (Gmail: Google Account, Security, 2-Step Verification, App passwords), not your normal password.
+      The password is encrypted for this Windows user and never shown again. Bots read these settings at every trade: no restart needed.</div>
+    <form id="mailForm" style="display:flex;gap:8px;flex-wrap:wrap;align-items:end">
+      <label><input type="checkbox" id="mailOn"> Send emails</label>
+      <label>SMTP server<br><input id="mailHost" maxlength="100" placeholder="smtp.gmail.com" style="width:160px"></label>
+      <label>Port<br><input id="mailPort" type="number" value="587" style="width:70px"></label>
+      <label>Sender (login)<br><input id="mailUser" maxlength="100" placeholder="yourbot@gmail.com" style="width:190px"></label>
+      <label>App password <span id="mailPwState" class="muted"></span><br><input id="mailPw" type="password" autocomplete="new-password" placeholder="leave empty to keep" style="width:160px"></label>
+      <label>Send to (commas)<br><input id="mailTo" maxlength="300" placeholder="same as sender" style="width:220px"></label>
+      <label><input type="checkbox" id="mailPaper"> also paper trades</label>
+      <button class="btn" type="submit">Save</button>
+      <button class="btn" type="button" id="mailTest">Send test email</button>
+    </form>
+    <div id="mailMsg" style="margin-top:8px"></div>
   </div>
   <div class="card" id="coachPanel" style="display:none;margin-bottom:14px">
     <h2>Strategy coach · weekly LLM suggestions, backtested, applied only when you click</h2>
@@ -452,6 +470,27 @@ $("llmForm").onsubmit = ev => { ev.preventDefault(); const b = {url: $("llmUrl")
   if ($("llmKey").value.trim()) b.key = $("llmKey").value.trim(); saveLlm(b); };
 $("llmKeyDel").onclick = () => { if (confirm("Remove the saved API key?")) saveLlm({key: ""}); };
 $("coachBtn").onclick = () => { const p = $("coachPanel"), show = p.style.display === "none"; p.style.display = show ? "block" : "none"; if (show) { loadCoach(); loadLlm(); } };
+
+// ---------------------------------------------------------------- email panel
+const mailMsg = (t, bad) => { $("mailMsg").textContent = t; $("mailMsg").style.color = bad ? "#ff6b6b" : ""; };
+async function mailPost(body) {
+  const r = await fetch("/api/notify", {method: "POST", headers: {"Content-Type": "application/json", "X-Portal": "1"}, body: JSON.stringify(body)});
+  const j = await r.json(); if (!r.ok) throw new Error(j.error || r.statusText); return j;
+}
+async function loadMail() {
+  const r = await fetch("/api/notify"); const j = await r.json(); if (!r.ok) return mailMsg(j.error || "error", true);
+  $("mailOn").checked = j.enabled; $("mailHost").value = j.host; $("mailPort").value = j.port; $("mailUser").value = j.user;
+  $("mailTo").value = j.to; $("mailPaper").checked = j.paper;
+  $("mailPwState").textContent = j.pw_saved ? "(saved)" : "(none saved)";
+  if (j.env_override) mailMsg("Note: NOTIFY_* Windows environment variables are set and are used instead of these settings.");
+}
+$("mailForm").onsubmit = async ev => { ev.preventDefault();
+  const b = {action: "save", enabled: $("mailOn").checked, host: $("mailHost").value.trim(), port: +$("mailPort").value,
+             user: $("mailUser").value.trim(), to: $("mailTo").value.trim(), paper: $("mailPaper").checked};
+  if ($("mailPw").value) b.password = $("mailPw").value;
+  try { await mailPost(b); $("mailPw").value = ""; mailMsg("Saved."); loadMail(); } catch (e) { mailMsg(e.message, true); } };
+$("mailTest").onclick = async () => { mailMsg("Sending..."); try { mailMsg((await mailPost({action: "test"})).message); } catch (e) { mailMsg(e.message, true); } };
+$("mailBtn").onclick = () => { const p = $("mailPanel"), show = p.style.display === "none"; p.style.display = show ? "block" : "none"; if (show) loadMail(); };
 
 async function refresh() {
   try { await loadBots(); await loadBot(); $("clock").textContent = "refreshed " + new Date().toLocaleTimeString() + " · every 30 s"; }

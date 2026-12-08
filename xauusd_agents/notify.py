@@ -1,6 +1,7 @@
 """Email when a bot opens a trade (every "signal" event, paper or demo order). Optional, off unless configured.
 
-Settings come from user environment variables (set them yourself; the password never goes in git or a file):
+Settings: the portal's Email panel (notify_settings.json in the repo root, not in git; the password is encrypted with
+Windows DPAPI for this Windows user) or, if NOTIFY_SMTP_HOST/USER/PASSWORD are all set, these environment variables:
   NOTIFY_SMTP_HOST   e.g. smtp.gmail.com          NOTIFY_SMTP_PORT  587 (STARTTLS) or 465 (SSL)
   NOTIFY_SMTP_USER   the sending mailbox           NOTIFY_SMTP_PASSWORD  an app password for that mailbox
   NOTIFY_TO          where to send (comma-separated; default = NOTIFY_SMTP_USER)
@@ -18,7 +19,106 @@ from email.message import EmailMessage
 log = logging.getLogger(__name__)
 
 
-def config(env=os.environ) -> dict | None:
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SETTINGS = "notify_settings.json"
+EMAIL_RE = r"^[^@\s,]+@[^@\s,]+\.[^@\s,]+$"
+
+
+def _read(root):
+    import json
+    try:
+        with open(os.path.join(root, SETTINGS), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def _write(root, raw):
+    import json
+    tmp = os.path.join(root, SETTINGS + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(raw, f)
+    os.replace(tmp, os.path.join(root, SETTINGS))
+
+
+def file_config(root=ROOT, need_enabled=True) -> dict | None:
+    import base64
+    from .coach import _dpapi
+    raw = _read(root)
+    if (need_enabled and not raw.get("enabled")) or not (raw.get("host") and raw.get("user") and raw.get("pw_dpapi")):
+        return None
+    try:
+        pw = _dpapi(base64.b64decode(raw["pw_dpapi"]), False).decode()
+    except (OSError, ValueError, AttributeError):
+        log.warning("Email password could not be decrypted (saved by another Windows user?): save it again in the portal")
+        return None
+    return {"host": raw["host"], "port": int(raw.get("port") or 587), "user": raw["user"], "password": pw,
+            "to": raw.get("to") or [raw["user"]], "paper": bool(raw.get("paper", True))}
+
+
+def send_test(root=ROOT) -> str:
+    cfg = env_config() or file_config(root, need_enabled=False)
+    if not cfg:
+        return "Not set up: fill in the server, sender and password first."
+    err = _send(cfg, "[test] trading bot email works", "If you can read this, trade-open emails will arrive.")
+    return f"Failed: {err}" if err else f"Test email sent to {', '.join(cfg['to'])}."
+
+
+def public_settings(root=ROOT) -> dict:
+    """What the portal may show: never the password."""
+    raw = _read(root)
+    return {"enabled": bool(raw.get("enabled")), "host": raw.get("host", ""), "port": int(raw.get("port") or 587),
+            "user": raw.get("user", ""), "to": ", ".join(raw.get("to") or []), "paper": bool(raw.get("paper", True)),
+            "pw_saved": bool(raw.get("pw_dpapi")), "env_override": env_config() is not None}
+
+
+def save_settings(root=ROOT, *, enabled=None, host=None, port=None, user=None, to=None, paper=None, password=None) -> dict:
+    """Portal form. password=None keeps the saved one, "" removes it."""
+    import base64, re
+    from .coach import _dpapi
+    raw = _read(root)
+    if host is not None:
+        if host and not re.match(r"^[A-Za-z0-9.\-]{3,100}$", host):
+            raise ValueError("SMTP server: e.g. smtp.gmail.com")
+        raw["host"] = host
+    if port is not None:
+        port = int(port)
+        if port not in (25, 465, 587, 2525):
+            raise ValueError("port must be 587 (usual), 465, 25 or 2525")
+        raw["port"] = port
+    if user is not None:
+        if user and not re.match(EMAIL_RE, user):
+            raise ValueError("sender must be an email address")
+        raw["user"] = user
+    if to is not None:
+        lst = [a.strip() for a in to.split(",") if a.strip()]
+        if len(lst) > 5 or any(not re.match(EMAIL_RE, a) for a in lst):
+            raise ValueError("send to: up to 5 email addresses, separated by commas")
+        raw["to"] = lst
+    if paper is not None:
+        raw["paper"] = bool(paper)
+    if enabled is not None:
+        raw["enabled"] = bool(enabled)
+    if password is not None:
+        if len(password) > 200:
+            raise ValueError("password too long")
+        if password:
+            raw["pw_dpapi"] = base64.b64encode(_dpapi(password.encode(), True)).decode()
+        else:
+            raw.pop("pw_dpapi", None)
+    _write(root, raw)
+    return public_settings(root)
+
+
+def config(env=None, root=ROOT) -> dict | None:
+    """Environment variables win when complete; otherwise the portal's saved settings."""
+    if env is not None:
+        return env_config(env)
+    return env_config() or file_config(root)
+
+
+def env_config(env=None) -> dict | None:
+    env = os.environ if env is None else env
     host, user, pw = env.get("NOTIFY_SMTP_HOST"), env.get("NOTIFY_SMTP_USER"), env.get("NOTIFY_SMTP_PASSWORD")
     if not (host and user and pw):
         return None

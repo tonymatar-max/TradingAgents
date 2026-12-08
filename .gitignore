@@ -14,3 +14,4 @@ multi_symbol/results_sweeps.json
 bots.local.json
 coach/
 old_logs_*/
+notify_settings.json
