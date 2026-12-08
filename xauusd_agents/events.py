@@ -22,6 +22,12 @@ class EventLog:
         ev = {"ts": _now_iso(), **ev}
         with open(self.events_path, "a", encoding="utf-8") as f:
             f.write(json.dumps(ev, default=str) + "\n")
+        if ev.get("type") == "signal":          # trade opened: optional email (notify.py), never blocks
+            try:
+                from . import notify
+                notify.on_event(os.path.basename(os.path.normpath(self.dir)), ev)
+            except Exception:
+                pass
 
     def write_status(self, **st):
         st = {"updated": time.time(), **st}

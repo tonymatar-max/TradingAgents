@@ -13,7 +13,7 @@ from .data import load_csv, synthetic_xauusd
 
 def main():
     p = argparse.ArgumentParser(prog="xauusd_agents")
-    p.add_argument("cmd", choices=["demo", "backtest", "signal", "mt5", "export", "optimize", "news", "tfscan", "confluence", "servertime", "newsbrief", "portal", "agentstats", "parity", "reportcheck", "aireport", "lossreport", "walkforward", "coach", "vwapbot", "setupbot"])
+    p.add_argument("cmd", choices=["demo", "backtest", "signal", "mt5", "export", "optimize", "news", "tfscan", "confluence", "servertime", "newsbrief", "portal", "agentstats", "parity", "reportcheck", "aireport", "lossreport", "walkforward", "coach", "vwapbot", "setupbot", "notifytest"])
     p.add_argument("--csv", help="OHLC csv (time,open,high,low,close)")
     p.add_argument("--threshold", type=float, default=0.8, help="fraction of agents that must agree")
     p.add_argument("--risk", type=float, default=0.01)
@@ -322,6 +322,15 @@ def main():
         export_csv(a.symbol, a.timeframe, a.start, a.end, a.out, scale=a.agent_scale)
         return
 
+    if a.cmd == "notifytest":
+        from . import notify
+        cfg = notify.config()
+        if not cfg:
+            print("Email not configured: set NOTIFY_SMTP_HOST, NOTIFY_SMTP_USER, NOTIFY_SMTP_PASSWORD (and NOTIFY_TO).")
+            return
+        err = notify._send(cfg, "[test] trading bot email works", "If you can read this, trade-open emails will arrive.")
+        print(f"FAILED via {cfg['host']}:{cfg['port']}: {err}" if err else f"Sent a test email to {', '.join(cfg['to'])}.")
+        return
     if a.cmd == "setupbot":
         import logging
         import os
