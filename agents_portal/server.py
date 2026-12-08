@@ -30,7 +30,7 @@ STALE_AFTER_S = 600  # every bot writes status.json on each poll (every 15-60 s)
 
 def _read_json(path):
     try:
-        with open(path, encoding="utf-8") as f:
+        with open(path, encoding="utf-8-sig") as f:
             return json.load(f)
     except (OSError, ValueError):
         return None
@@ -43,6 +43,19 @@ def find_bots(root: str) -> list[str]:
         if not name.startswith("old_") and os.path.isdir(d) and os.path.isfile(os.path.join(d, "status.json")):  # old_*: archived
             out.append(name)
     return out
+
+
+def switched_off(root: str) -> set[str]:
+    """Log folders of bots switched OFF in bots.json / bots.local.json (the Instruments panel): hidden on the dashboard."""
+    cfg = _read_json(os.path.join(root, "bots.json")) or {}
+    loc = _read_json(os.path.join(root, "bots.local.json")) or {}
+    en = loc.get("enabled") or {k: v for k, v in loc.items() if isinstance(v, bool)}
+    off = set()
+    for b in (cfg.get("bots") or []) + (cfg.get("paper_bots") or []) + (loc.get("extra") or []):
+        on = en.get(b.get("name"), b.get("enabled", True))
+        if not on and b.get("logdir"):
+            off.add(b["logdir"])
+    return off
 
 
 def bot_summary(root: str, name: str) -> dict:
@@ -276,7 +289,8 @@ class Handler(BaseHTTPRequestHandler):
                 with open(os.path.join(HERE, "index.html"), "rb") as f:
                     return self._send(200, f.read(), "text/html; charset=utf-8")
             if u.path == "/api/bots":
-                data = [bot_summary(self.root, n) for n in find_bots(self.root)]
+                off = switched_off(self.root)
+                data = [bot_summary(self.root, n) for n in find_bots(self.root) if n not in off]
             elif u.path == "/api/instruments":
                 data = self.toggle(self.root, ["-List"])
             elif u.path == "/api/notify":

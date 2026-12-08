@@ -148,3 +148,15 @@ class Instruments(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HideOff(unittest.TestCase):
+    def test_switched_off_bots_are_hidden(self):
+        import json, os, tempfile
+        from agents_portal import server
+        with tempfile.TemporaryDirectory() as d:
+            json.dump({"bots": [{"name": "A", "logdir": "logs_a", "enabled": True}, {"name": "B", "logdir": "logs_b", "enabled": True}],
+                       "paper_bots": [{"name": "M3", "logdir": "logs_m3", "enabled": True}]}, open(os.path.join(d, "bots.json"), "w"))
+            with open(os.path.join(d, "bots.local.json"), "w", encoding="utf-8-sig") as f:      # PowerShell writes a BOM
+                json.dump({"enabled": {"M3": False, "B": False}}, f)
+            self.assertEqual(server.switched_off(d), {"logs_m3", "logs_b"})
