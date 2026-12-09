@@ -399,7 +399,7 @@ function drawInst() {
       <td><button class="sw2 ${b.on ? "on" : ""}" data-name="${esc(b.name)}" data-on="${b.on ? 1 : 0}" title="switch ${b.on ? "off" : "on"}"></button></td>
       <td><b>${esc(b.symbol)}</b>${b.name !== b.symbol ? ` <span class="muted">${esc(b.name)}</span>` : ""}</td>
       <td class="num">${b.strategy ? `${esc(b.timeframe)} · lots <input class="lotIn" data-name="${esc(b.name)}" type="number" min="0" max="1" step="0.01" value="${b.lots}" style="width:64px"> <button class="btn lotBtn" data-name="${esc(b.name)}">Save</button>` : `${b.sl_atr} / ${b.tp_atr} ATR`}</td>
-      <td class="num"><input class="trIn" data-name="${esc(b.name)}" placeholder="off" value="${esc(b.trail || "")}" style="width:84px"> <button class="btn trBtn" data-name="${esc(b.name)}">Save</button></td><td class="num">${b.magic}</td>
+      <td class="num"><input class="trIn" data-name="${esc(b.name)}" placeholder="off" value="${esc(b.trail || "")}" style="width:150px"> <button class="btn trBtn" data-name="${esc(b.name)}">Save</button></td><td class="num">${b.magic}</td>
       <td>${b.task === "Running" ? '<span style="color:var(--buy)">running</span>' : b.task === "Disabled" ? '<span class="muted">off</span>' : esc(b.task.toLowerCase())}</td>
       <td class="muted">${esc(b.evidence)}</td></tr>`).join("");
   document.querySelectorAll(".sw2").forEach(el => el.onclick = () => change({action: "toggle", name: el.dataset.name, on: el.dataset.on !== "1"}, el));
