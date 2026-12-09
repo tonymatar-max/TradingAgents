@@ -13,6 +13,7 @@ import time
 
 import pandas as pd
 
+from . import pause
 from .trail import Trailer
 from . import strategies as S
 from .mt5_bot import lot_size
@@ -277,6 +278,8 @@ class SetupBot:
                 return (note + "; " if note else "") + f"holding {self.state['open']['dir']}"
             if self.state["pending"]:
                 return (note + "; " if note else "") + "limit order waiting"
+            if why := pause.reason(self.dir):
+                return (note + "; " if note else "") + f"new trades off: {why}"
             s = self.setup(df)
             if s is None:
                 return (note + "; " if note else "") + "no setup"
@@ -292,6 +295,8 @@ class SetupBot:
             return pre + f"holding {'BUY' if pos.type == self.mt5.POSITION_TYPE_BUY else 'SELL'}"
         if order is not None:
             return pre + "limit order waiting"
+        if why := pause.reason(self.dir):
+            return pre + f"new trades off: {why}"
         s = self.setup(df)
         return pre + ("no setup" if s is None else self._live_place(s, bar, info, tick))
 

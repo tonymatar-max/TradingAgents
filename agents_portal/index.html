@@ -79,6 +79,10 @@ th{color:var(--muted);font-weight:600;border-top:0}
   <div class="card" id="instPanel" style="display:none;margin-bottom:14px">
     <h2>Instruments · 9 of 10 agents must agree · 1% risk per trade · demo account</h2>
     <div id="instMode" class="muted" style="margin-bottom:8px"></div>
+    <div style="margin-bottom:8px">New trades on <b>all</b> bots that are on:
+      <select id="pzAllSel"><option value="30">pause 30 min</option><option value="60" selected>pause 1 h</option><option value="120">pause 2 h</option><option value="">pause until resumed</option></select>
+      <button class="btn" id="pzAll">Pause all</button> <button class="btn" id="pzAllOff">Resume all</button>
+      <span class="muted" style="font-size:12px">e.g. before a Fed decision. Open trades keep their exits and trailing stop.</span></div>
     <div style="overflow-x:auto"><table id="instTable"></table></div>
     <form id="addForm" style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin-top:12px">
       <label>Symbol (as in MT5 Market Watch)<br><input id="addSym" required maxlength="20" placeholder="e.g. EURJPY" style="width:150px"></label>
@@ -394,15 +398,21 @@ function drawInst() {
   const on = inst.bots.filter(b => b.on && !b.strategy).length;
   $("instMode").innerHTML = (inst.installed ? `Bots on this machine place <b>${inst.live ? "DEMO ORDERS" : "no orders (dry run)"}</b>. ` : "<b>Not installed on this machine yet</b> (run SETUP.bat): switches are saved for then. ") +
     `${on} switched on: up to ${on} positions at once, about ${on}% of the balance at risk. Switching off stops the bot; a position it already opened stays in MT5 with its stop and target.`;
-  $("instTable").innerHTML = `<tr><th>On</th><th>Instrument</th><th>Stop / target · lots</th><th title="Stepped trailing stop in dollars, e.g. 100,50,20 = trail $100, then $50 once up $100, then $20 once up $200. Or choose the profit for each step: 20,50@200,100@400 = trail $20, $50 once up $200, $100 once up $400. Empty = off.">Trailing stop $</th><th>Magic</th><th>Bot</th><th>Earlier backtest (with costs)</th></tr>` +
+  $("instTable").innerHTML = `<tr><th>On</th><th>Instrument</th><th>Stop / target · lots</th><th title="Stepped trailing stop in dollars, e.g. 100,50,20 = trail $100, then $50 once up $100, then $20 once up $200. Or choose the profit for each step: 20,50@200,100@400 = trail $20, $50 once up $200, $100 once up $400. Empty = off.">Trailing stop $</th><th title="Stop NEW trades for a while (e.g. a Fed decision). Open trades keep their exits and trailing stop.">New trades</th><th>Magic</th><th>Bot</th><th>Earlier backtest (with costs)</th></tr>` +
     inst.bots.map(b => `<tr>
       <td><button class="sw2 ${b.on ? "on" : ""}" data-name="${esc(b.name)}" data-on="${b.on ? 1 : 0}" title="switch ${b.on ? "off" : "on"}"></button></td>
       <td><b>${esc(b.symbol)}</b>${b.name !== b.symbol ? ` <span class="muted">${esc(b.name)}</span>` : ""}</td>
       <td class="num">${b.strategy ? `${esc(b.timeframe)} · lots <input class="lotIn" data-name="${esc(b.name)}" type="number" min="0" max="1" step="0.01" value="${b.lots}" style="width:64px"> <button class="btn lotBtn" data-name="${esc(b.name)}">Save</button>` : `${b.sl_atr} / ${b.tp_atr} ATR`}</td>
-      <td class="num"><input class="trIn" data-name="${esc(b.name)}" placeholder="off" value="${esc(b.trail || "")}" style="width:150px"> <button class="btn trBtn" data-name="${esc(b.name)}">Save</button></td><td class="num">${b.magic}</td>
+      <td class="num"><input class="trIn" data-name="${esc(b.name)}" placeholder="off" value="${esc(b.trail || "")}" style="width:150px"> <button class="btn trBtn" data-name="${esc(b.name)}">Save</button></td>
+      <td>${b.pause ? `<span style="color:var(--sell)">paused${b.pause.until ? " until " + esc(b.pause.until.slice(11, 16)) + " UTC" : ""}</span> <button class="btn pzBtn" data-name="${esc(b.name)}" data-min="0">Resume</button>` : `<select class="pzSel" data-name="${esc(b.name)}"><option value="30">30 min</option><option value="60" selected>1 h</option><option value="120">2 h</option><option value="">until resumed</option></select> <button class="btn pzBtn" data-name="${esc(b.name)}">Pause</button>`}</td><td class="num">${b.magic}</td>
       <td>${b.task === "Running" ? '<span style="color:var(--buy)">running</span>' : b.task === "Disabled" ? '<span class="muted">off</span>' : esc(b.task.toLowerCase())}</td>
       <td class="muted">${esc(b.evidence)}</td></tr>`).join("");
   document.querySelectorAll(".sw2").forEach(el => el.onclick = () => change({action: "toggle", name: el.dataset.name, on: el.dataset.on !== "1"}, el));
+  document.querySelectorAll(".pzBtn").forEach(el => el.onclick = () => {
+    const sel = document.querySelector(`.pzSel[data-name="${el.dataset.name}"]`);
+    const raw = el.dataset.min !== undefined ? el.dataset.min : sel.value;
+    change({action: "pause", name: el.dataset.name, minutes: raw === "" ? null : +raw}, el);
+  });
   document.querySelectorAll(".trBtn").forEach(el => el.onclick = () => {
     const v = document.querySelector(`.trIn[data-name="${el.dataset.name}"]`).value.replace(/\s/g, "");
     if (v && !/^\d+(\.\d+)?(@\d+(\.\d+)?)?(,\d+(\.\d+)?(@\d+(\.\d+)?)?){0,4}$/.test(v)) { instMsg("trailing stop: like 100,50,20 or 20,50@200,100@400, or empty for off", true); return; }
@@ -418,19 +428,21 @@ let busy = false;
 async function change(body, el) {
   if (busy) return;
   busy = true;
-  document.querySelectorAll(".sw2, .lotBtn, .trBtn, #addForm button").forEach(x => x.disabled = true);
+  document.querySelectorAll(".sw2, .lotBtn, .trBtn, .pzBtn, #pzAll, #pzAllOff, #addForm button").forEach(x => x.disabled = true);
   instMsg("working…");
   try {
     const r = await fetch("/api/instruments", {method: "POST", headers: {"Content-Type": "application/json", "X-Portal": "1"}, body: JSON.stringify(body)});
     const j = await r.json();
     if (!r.ok) throw new Error(j.error || r.statusText);
     inst = j; drawInst();
-    instMsg(body.action === "trail" ? `${body.name}: trailing stop ${body.trail || "off"}, bot restarts within 30 s.` : body.action === "lots" ? `${body.name}: ${body.lots ? body.lots + " lots" : "risk sizing"}, bot restarted.` : body.action === "add" ? `${body.symbol.toUpperCase()} added and switched on.` : `${body.name} switched ${body.on ? "on" : "off"}.`);
+    instMsg(body.action === "pause" ? (body.minutes === 0 ? `${body.name}: new trades resumed.` : `${body.name}: new trades paused${body.minutes ? " for " + body.minutes + " min" : " until you resume"}. Open trades keep their exits and trail.`) : body.action === "trail" ? `${body.name}: trailing stop ${body.trail || "off"}, bot restarts within 30 s.` : body.action === "lots" ? `${body.name}: ${body.lots ? body.lots + " lots" : "risk sizing"}, bot restarted.` : body.action === "add" ? `${body.symbol.toUpperCase()} added and switched on.` : `${body.name} switched ${body.on ? "on" : "off"}.`);
     if (body.action === "add") $("addSym").value = "";
     setTimeout(refresh, 3000);
   } catch (e) { instMsg(e.message, true); }
-  finally { busy = false; document.querySelectorAll(".sw2, .lotBtn, .trBtn, #addForm button").forEach(x => x.disabled = false); }
+  finally { busy = false; document.querySelectorAll(".sw2, .lotBtn, .trBtn, .pzBtn, #pzAll, #pzAllOff, #addForm button").forEach(x => x.disabled = false); }
 }
+$("pzAll").onclick = () => { const v = $("pzAllSel").value; change({action: "pause", name: "ALL", minutes: v === "" ? null : +v}); };
+$("pzAllOff").onclick = () => change({action: "pause", name: "ALL", minutes: 0});
 $("instBtn").onclick = () => { const p = $("instPanel"), show = p.style.display === "none"; p.style.display = show ? "block" : "none"; if (show) loadInst(); };
 $("addForm").onsubmit = ev => { ev.preventDefault();
   change({action: "add", symbol: $("addSym").value.trim(), sl_atr: +$("addSl").value, tp_atr: +$("addTp").value}); };

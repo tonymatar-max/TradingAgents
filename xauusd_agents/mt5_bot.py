@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 
 import pandas as pd
 
+from . import pause
 from .trail import Trailer
 from . import indicators as ind
 from .committee import Committee
@@ -51,6 +52,7 @@ class Mt5Bot:
         self.fixed_lots, self.max_risk_pct = fixed_lots, max_risk_pct
         self.describe = describe or {}
         self.events = self.paper = None
+        self._logdir = logdir
         if logdir:
             from .events import EventLog
             self.events = EventLog(logdir)
@@ -323,6 +325,8 @@ class Mt5Bot:
             return "HOLD"
         if self.paused:
             return f"{d.action} signal ignored: paused from the portal"
+        if why := pause.reason(self._logdir):
+            return f"{d.action} signal ignored: {why}"
         if self.has_position():
             return f"{d.action} signal ignored: position already open"
         if self.htf_min:

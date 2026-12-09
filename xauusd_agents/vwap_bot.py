@@ -20,6 +20,7 @@ import time
 import numpy as np
 import pandas as pd
 
+from . import pause
 from .trail import Trailer
 from .mt5_bot import lot_size
 
@@ -235,6 +236,9 @@ class VwapPaperBot:
             note = f"closed {held} ({reason}); "
         if not sig:
             return note + "no signal"
+        if why := pause.reason(self.dir):
+            self._mark_cross(cross_id)          # do not jump into this cross late once the pause ends: wait for the next one
+            return note + f"{want} signal skipped: {why}"
         if self.state.get("traded_cross") == cross_id:
             return note + f"{want} signal: already traded this cross"
         if self.swing_k and (why := swing_gate(df, sig, self.swing_k, self.swing_within)):
@@ -332,6 +336,9 @@ class VwapPaperBot:
         if not sig:
             return note + "no signal"
         want = "BUY" if sig == 1 else "SELL"
+        if why := pause.reason(self.dir):
+            self._mark_cross(cross_id)
+            return note + f"{want} signal skipped: {why}"
         if self.state.get("traded_cross") == cross_id:
             return note + f"{want} signal: already traded this cross"
         if self.swing_k and (why := swing_gate(df, sig, self.swing_k, self.swing_within)):

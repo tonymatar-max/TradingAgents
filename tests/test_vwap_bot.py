@@ -108,6 +108,21 @@ class PaperBot(unittest.TestCase):
         with open(os.path.join(self.dir, "status.json")) as f:
             self.assertIn("PAPER", json.load(f)["mode"])
 
+    def test_pause_blocks_entry_but_not_the_trade_that_is_open(self):
+        from xauusd_agents import pause
+        m = FakeMT5(list(np.linspace(2000, 2030, 200)) + [2030])
+        bot = vb.VwapPaperBot(m, logdir=self.dir, clock=lambda: m.rows[-1][0] + 60)
+        bot.connect()
+        pause.set_pause(self.dir, 60)
+        out = bot.step()
+        self.assertIn("paused from the portal", out)
+        self.assertIsNone(bot.state["open"])
+        pause.set_pause(self.dir, 0)                                  # resumed: this cross is used up, no late entry
+        t = m.rows[-1][0]
+        m.rows.append((t + 180, 2031, 2031.2, 2030.8, 2031, 100))
+        self.assertNotIn("PAPER BUY", bot.step())
+        self.assertIsNone(bot.state["open"])
+
     def test_safety_stop_on_live_price(self):
         m = FakeMT5(list(np.linspace(2000, 2030, 200)) + [2030])
         bot = vb.VwapPaperBot(m, logdir=self.dir, clock=lambda: m.rows[-1][0] + 60)

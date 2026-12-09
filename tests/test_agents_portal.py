@@ -126,6 +126,22 @@ class Instruments(unittest.TestCase):
             self.assertEqual(self.post({"action": "trail", "name": "GoldV2", "trail": bad})[0], 400)
         self.assertEqual(len(self.calls), 2)
 
+    def test_pause_writes_the_pause_file(self):
+        import tempfile
+        from xauusd_agents import pause
+        with tempfile.TemporaryDirectory() as root:
+            server.Handler.root = root
+            view = {"bots": [{"name": "VwapM5", "on": True, "logdir": "logs_vwap_m5"}, {"name": "NVDA", "on": False, "logdir": "logs_nvda"}]}
+            server.Handler.toggle = staticmethod(lambda r, args: dict(bots=[dict(b) for b in view["bots"]]))
+            code, body = self.post({"action": "pause", "name": "ALL", "minutes": 60})
+            self.assertEqual(code, 200)
+            self.assertIsNotNone(pause.status(os.path.join(root, "logs_vwap_m5")))
+            self.assertIsNone(pause.status(os.path.join(root, "logs_nvda")))        # switched off: untouched
+            self.assertEqual(self.post({"action": "pause", "name": "VwapM5", "minutes": 0})[0], 200)
+            self.assertIsNone(pause.status(os.path.join(root, "logs_vwap_m5")))
+            for bad in ({"name": "x;y", "minutes": 5}, {"name": "VwapM5", "minutes": -1}, {"name": "VwapM5", "minutes": 99999}, {"name": "Nope", "minutes": 5}):
+                self.assertEqual(self.post({"action": "pause", **bad})[0], 400)
+
     def test_rejects_bad_input_without_calling_the_script(self):
         for body in ({"action": "toggle", "name": "x;rm"}, {"action": "add", "symbol": "a b"},
                      {"action": "add", "symbol": "EURJPY", "sl_atr": 0}, {"action": "add", "symbol": "NOPE"}, {"action": "x"}):

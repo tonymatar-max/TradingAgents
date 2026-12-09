@@ -199,6 +199,25 @@ def symbol_check(symbol: str) -> str | None:
         mt5.shutdown()
 
 
+def with_pause(root: str, data: dict) -> dict:
+    """Adds each bot's pause state (pause.json in its log folder) to the Instruments view."""
+    from xauusd_agents import pause
+    for b in data.get("bots", []):
+        b["pause"] = pause.status(os.path.join(root, b.get("logdir") or "_none_")) if b.get("logdir") else None
+    return data
+
+
+def set_pauses(root: str, view: dict, name: str, minutes) -> dict:
+    """name = one bot, or ALL (every bot that is switched on). minutes: 0 = resume, None = until resumed."""
+    from xauusd_agents import pause
+    pick = [b for b in view.get("bots", []) if b.get("logdir") and (b["name"] == name or (name == "ALL" and b.get("on")))]
+    if not pick:
+        raise ValueError("unknown bot")
+    for b in pick:
+        pause.set_pause(os.path.join(root, b["logdir"]), minutes)
+    return view
+
+
 class Handler(BaseHTTPRequestHandler):
     root = "."
     toggle = staticmethod(run_toggle)
@@ -262,6 +281,14 @@ class Handler(BaseHTTPRequestHandler):
                 if steps and not TRAIL_RE.match(steps):
                     raise ValueError("trailing stop: up to 5 dollar amounts like 100,50,20 (empty = off)")
                 data = self.toggle(self.root, ["-Name", name, "-Trail", steps])
+            elif req.get("action") == "pause":
+                name = str(req.get("name", ""))
+                if name != "ALL" and not NAME_RE.match(name):
+                    raise ValueError("bad name")
+                m = req.get("minutes")
+                if m is not None and not (isinstance(m, (int, float)) and 0 <= m <= 24 * 60):
+                    raise ValueError("pause: 0 (resume) to 1440 minutes, or empty for until resumed")
+                data = with_pause(self.root, set_pauses(self.root, self.toggle(self.root, ["-List"]), name, m))
             elif req.get("action") == "add":
                 sym = str(req.get("symbol", "")).strip()
                 sl, tp = float(req.get("sl_atr", 1.5)), float(req.get("tp_atr", 2.0))
@@ -275,6 +302,8 @@ class Handler(BaseHTTPRequestHandler):
                 data = self.toggle(self.root, ["-Add", "-Symbol", sym, "-SlAtr", str(sl), "-TpAtr", str(tp)])
             else:
                 raise ValueError("unknown action")
+            if isinstance(data, dict) and "bots" in data:
+                with_pause(self.root, data)
             return self._send(200, json.dumps(data).encode(), "application/json")
         except (ValueError, OSError, RuntimeError, subprocess.TimeoutExpired) as e:
             return self._send(400, json.dumps({"error": str(e)}).encode(), "application/json")
@@ -300,7 +329,7 @@ class Handler(BaseHTTPRequestHandler):
                 off = switched_off(self.root)
                 data = [bot_summary(self.root, n) for n in find_bots(self.root) if n not in off]
             elif u.path == "/api/instruments":
-                data = self.toggle(self.root, ["-List"])
+                data = with_pause(self.root, self.toggle(self.root, ["-List"]))
             elif u.path == "/api/notify":
                 data = notify.public_settings(self.root)
             elif u.path == "/api/coach/settings":
