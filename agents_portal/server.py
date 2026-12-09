@@ -210,7 +210,7 @@ def with_pause(root: str, data: dict) -> dict:
 def set_pauses(root: str, view: dict, name: str, minutes) -> dict:
     """name = one bot, or ALL (every bot that is switched on). minutes: 0 = resume, None = until resumed."""
     from xauusd_agents import pause
-    pick = [b for b in view.get("bots", []) if b.get("logdir") and (b["name"] == name or (name == "ALL" and b.get("on")))]
+    pick = [b for b in view.get("bots", []) if b.get("logdir") and (b["name"] == name or (name == "ALL" and (b.get("on") or minutes == 0)))]   # resume clears every bot, even one switched off since
     if not pick:
         raise ValueError("unknown bot")
     for b in pick:

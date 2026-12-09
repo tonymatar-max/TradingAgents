@@ -139,6 +139,9 @@ class Instruments(unittest.TestCase):
             self.assertIsNone(pause.status(os.path.join(root, "logs_nvda")))        # switched off: untouched
             self.assertEqual(self.post({"action": "pause", "name": "VwapM5", "minutes": 0})[0], 200)
             self.assertIsNone(pause.status(os.path.join(root, "logs_vwap_m5")))
+            pause.set_pause(os.path.join(root, "logs_nvda"), 60)                     # paused, then switched off
+            self.assertEqual(self.post({"action": "pause", "name": "ALL", "minutes": 0})[0], 200)
+            self.assertIsNone(pause.status(os.path.join(root, "logs_nvda")))        # resume all clears it too
             for bad in ({"name": "x;y", "minutes": 5}, {"name": "VwapM5", "minutes": -1}, {"name": "VwapM5", "minutes": 99999}, {"name": "Nope", "minutes": 5}):
                 self.assertEqual(self.post({"action": "pause", **bad})[0], 400)
 
