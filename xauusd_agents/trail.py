@@ -1,6 +1,6 @@
 """Stepped trailing stop in account dollars, for any bot (--trail 100,50,20).
 
-"100,50,20": the stop trails $100 behind the best price since the entry; once the trade has been up $100 the trail
+"100,50,20" (or "20,50@200,100@400", steps that start at a chosen profit): the stop trails $100 behind the best price since the entry; once the trade has been up $100 the trail
 tightens to $50; once it has been up $200, to $20. Dollars are the position's profit at its own lot size, so the
 price distance shrinks as lots grow. The stop only ever moves in the trade's favour, never past the broker's minimum
 distance, and the target (if any) is left alone.
@@ -16,13 +16,26 @@ log = logging.getLogger(__name__)
 
 
 def parse(text) -> list[tuple[float, float]]:
-    """'100,50,20' -> [(0, 100), (100, 50), (200, 20)]: (profit reached in USD, trail distance in USD)."""
+    """'100,50,20' -> [(0, 100), (100, 50), (200, 20)]: (profit reached in USD, trail distance in USD).
+    With '@' each step names the profit that switches it on: '20,50@200,100@400' -> [(0, 20), (200, 50), (400, 100)]."""
     if not text:
         return []
-    vals = [float(v) for v in str(text).replace(" ", "").split(",") if v]
-    if not vals or any(v <= 0 for v in vals) or len(vals) > 5:
-        raise ValueError("trail: 1-5 positive dollar amounts, e.g. 100,50,20")
-    return [(i * vals[0], v) for i, v in enumerate(vals)]
+    parts = [v for v in str(text).replace(" ", "").split(",") if v]
+    if not parts or len(parts) > 5:
+        raise ValueError("trail: 1-5 steps, e.g. 100,50,20 or 20,50@200,100@400")
+    out = []
+    for i, p in enumerate(parts):
+        dist, _, thr = p.partition("@")
+        dist = float(dist)
+        thr = float(thr) if thr else (0.0 if "@" not in str(text) else None)
+        if "@" not in str(text):
+            thr = i * float(parts[0])
+        elif i == 0:
+            thr = 0.0 if thr is None else thr
+        if dist <= 0 or thr is None or thr < 0 or (out and thr <= out[-1][0]):
+            raise ValueError("trail: amounts above 0; with @ every step after the first needs a higher profit, e.g. 20,50@200,100@400")
+        out.append((thr, dist))
+    return out
 
 
 def level(buy: bool, entry: float, best: float, lots: float, usd_per_price: float, tiers) -> float | None:

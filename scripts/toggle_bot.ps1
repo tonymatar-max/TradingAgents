@@ -74,7 +74,7 @@ if ($PSBoundParameters.ContainsKey("Trail")) {
     $bot = @($all.bots) + @($all.paper) | Where-Object { $_.name -ieq $Name }
     if (-not $bot) { throw "unknown bot '$Name'" }
     $t = ($Trail -replace '\s', '')
-    if ($t -and $t -notmatch '^\d+(\.\d+)?(,\d+(\.\d+)?){0,4}$') { throw "trail: up to 5 dollar amounts like 100,50,20 (empty = off)" }
+    if ($t -and $t -notmatch '^\d+(\.\d+)?(@\d+(\.\d+)?)?(,\d+(\.\d+)?(@\d+(\.\d+)?)?){0,4}$') { throw "trail: up to 5 dollar amounts like 100,50,20 or 20,50@200,100@400 (empty = off)" }
     if ($t) { $local.trail[$bot.name] = $t } else { $local.trail.Remove($bot.name) }
     Save-Local $local
     Apply $bot.name -Restart

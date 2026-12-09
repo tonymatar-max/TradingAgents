@@ -118,6 +118,8 @@ class Instruments(unittest.TestCase):
 
     def test_trailing_stop_reaches_the_script(self):
         self.assertEqual(self.post({"action": "trail", "name": "GoldV2", "trail": "100, 50,20"})[0], 200)
+        self.assertEqual(self.post({"action": "trail", "name": "GoldV2", "trail": "20,50@200,100@400"})[0], 200)
+        self.calls.pop()
         self.assertEqual(self.post({"action": "trail", "name": "GoldV2", "trail": ""})[0], 200)
         self.assertEqual(self.calls, [["-Name", "GoldV2", "-Trail", "100,50,20"], ["-Name", "GoldV2", "-Trail", ""]])
         for bad in ("100;rm", "-5", "1,2,3,4,5,6"):

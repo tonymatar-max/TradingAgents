@@ -9,8 +9,10 @@ class Trail(unittest.TestCase):
     def test_parse(self):
         self.assertEqual(trail.parse("100,50,20"), [(0, 100), (100, 50), (200, 20)])
         self.assertEqual(trail.parse(""), [])
-        with self.assertRaises(ValueError):
-            trail.parse("100,-5")
+        self.assertEqual(trail.parse("20,50@200,100@400"), [(0, 20), (200, 50), (400, 100)])
+        for bad in ("100,-5", "20,50@200,100@100", "20,50@0", "20@5,50"):
+            with self.assertRaises(ValueError):
+                trail.parse(bad)
 
     def test_steps_at_0_1_lots(self):     # 0.1 lots gold: $10 per 1.00 of price
         t = trail.parse("100,50,20")

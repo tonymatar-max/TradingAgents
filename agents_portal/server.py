@@ -169,7 +169,7 @@ import re
 import subprocess
 
 SYMBOL_RE = re.compile(r"^[A-Za-z0-9._#]{2,20}$")
-TRAIL_RE = re.compile(r"^\d{1,5}(\.\d{1,2})?(,\d{1,5}(\.\d{1,2})?){0,4}$")
+TRAIL_RE = re.compile(r"^\d{1,5}(\.\d{1,2})?(@\d{1,5}(\.\d{1,2})?)?(,\d{1,5}(\.\d{1,2})?(@\d{1,5}(\.\d{1,2})?)?){0,4}$")
 NAME_RE = re.compile(r"^[A-Za-z0-9]{1,20}$")
 
 
