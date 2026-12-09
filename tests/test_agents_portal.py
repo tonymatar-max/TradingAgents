@@ -116,6 +116,14 @@ class Instruments(unittest.TestCase):
             self.assertEqual(self.post({"action": "lots", "name": "VwapM3", "lots": bad})[0], 400)
         self.assertEqual(len(self.calls), 1)
 
+    def test_trailing_stop_reaches_the_script(self):
+        self.assertEqual(self.post({"action": "trail", "name": "GoldV2", "trail": "100, 50,20"})[0], 200)
+        self.assertEqual(self.post({"action": "trail", "name": "GoldV2", "trail": ""})[0], 200)
+        self.assertEqual(self.calls, [["-Name", "GoldV2", "-Trail", "100,50,20"], ["-Name", "GoldV2", "-Trail", ""]])
+        for bad in ("100;rm", "-5", "1,2,3,4,5,6"):
+            self.assertEqual(self.post({"action": "trail", "name": "GoldV2", "trail": bad})[0], 400)
+        self.assertEqual(len(self.calls), 2)
+
     def test_rejects_bad_input_without_calling_the_script(self):
         for body in ({"action": "toggle", "name": "x;rm"}, {"action": "add", "symbol": "a b"},
                      {"action": "add", "symbol": "EURJPY", "sl_atr": 0}, {"action": "add", "symbol": "NOPE"}, {"action": "x"}):

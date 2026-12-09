@@ -20,6 +20,7 @@ import time
 import numpy as np
 import pandas as pd
 
+from .trail import Trailer
 from .mt5_bot import lot_size
 
 log = logging.getLogger("vwapbot")
@@ -90,7 +91,7 @@ def atr(df: pd.DataFrame, n: int = 14) -> pd.Series:
 class VwapPaperBot:
     def __init__(self, mt5, symbol="XAUUSD", timeframe="M3", risk_pct=0.005, stop_atr=1.5, logdir="logs_vwap",
                  commission_per_lot=11.0, bars=1500, clock=time.time, dry_run=True, magic=26101, deviation=30,
-                 lots=None, exit="cross", swing_k=0, swing_within=3):
+                 lots=None, exit="cross", swing_k=0, swing_within=3, trail=""):
         if exit not in ("cross", "signal"):
             raise ValueError("exit must be 'cross' or 'signal'")
         self.fixed_lots, self.exit = (lots or None), exit
@@ -103,6 +104,7 @@ class VwapPaperBot:
         self.dry_run, self.magic, self.deviation = dry_run, magic, deviation
         from .events import EventLog
         self.events = EventLog(logdir)
+        self.trailer = Trailer(trail)
         self.state_path = os.path.join(logdir, "paper_state.json")
         self.state = {"open": None, "balance": None, "start_balance": None, "traded_cross": None}
 
@@ -269,12 +271,29 @@ class VwapPaperBot:
             self._close(p["sl"], "SL", info)
         return hit
 
+    def _trail(self, info, tick):
+        """Stepped trailing stop (--trail): every poll, paper or demo positions."""
+        if not self.trailer:
+            return
+        try:
+            if self.dry_run:
+                p = self.state.get("open")
+                if p and self.trailer.paper(p, info, tick):
+                    self._save()
+                    log.info("PAPER trailing stop moved to %s", p["sl"])
+                    self.events.append(type="trail", mode="dry", dir=p["dir"], entry=p["entry"], sl=p["sl"], steps=self.trailer.text)
+            else:
+                self.trailer.live(self.mt5, self.symbol, self.magic, self.events)
+        except Exception:  # noqa: BLE001 - never let this stop the bot
+            log.exception("trailing stop check failed (will retry)")
+
     # ---- loop ---------------------------------------------------------------
     def step(self) -> str:
         m = self.mt5
         info, tick = m.symbol_info(self.symbol), m.symbol_info_tick(self.symbol)
         if self.dry_run:
             self.check_stop(tick, info)
+        self._trail(info, tick)
         df = self.fetch()
         bar = df.index[-1]
         if bar == self.last_bar:
@@ -330,7 +349,7 @@ class VwapPaperBot:
                 mode="PAPER (VWAP + 9 EMA, no orders)" if self.dry_run else "LIVE ORDERS (demo) VWAP + 9 EMA", symbol=self.symbol, last_bar=str(self.last_bar), last_status=last_status,
                 settings={"magic": self.magic, "timeframe": self.timeframe, "strategy": "VWAP + 9 EMA, one trade per cross", "risk": self.risk_pct,
                           "lots": self.fixed_lots, "exit": self.exit, "swing_k": self.swing_k, "swing_within": self.swing_within,
-                          "stop_atr": self.stop_atr, "commission_per_lot": self.commission},
+                          "stop_atr": self.stop_atr, "trail": self.trailer.text, "commission_per_lot": self.commission},
                 balance=self.state["balance"] if self.dry_run else getattr(acc, "balance", None),
                 equity=self.state["balance"] if self.dry_run else getattr(acc, "equity", None), magic=self.magic,
                 paper_open=self.state["open"], paper_start_balance=self.state["start_balance"])

@@ -13,6 +13,7 @@ import time
 
 import pandas as pd
 
+from .trail import Trailer
 from . import strategies as S
 from .mt5_bot import lot_size
 
@@ -26,7 +27,7 @@ STRATEGIES = {
 
 class SetupBot:
     def __init__(self, mt5, strategy, symbol, timeframe, lots=None, risk_pct=0.005, magic=26201, logdir="logs_setup",
-                 dry_run=True, bars=2000, deviation=30, commission_per_lot=0.0, clock=time.time):
+                 dry_run=True, bars=2000, deviation=30, commission_per_lot=0.0, clock=time.time, trail=""):
         if strategy not in STRATEGIES:
             raise ValueError(f"strategy must be one of {sorted(STRATEGIES)}")
         self.mt5, self.strategy, self.symbol, self.timeframe = mt5, strategy, symbol, timeframe
@@ -36,6 +37,7 @@ class SetupBot:
         self.last_bar = None
         from .events import EventLog
         self.events = EventLog(logdir)
+        self.trailer = Trailer(trail)
         self.state_path = os.path.join(logdir, "paper_state.json")
         self.state = {"open": None, "pending": None, "balance": None, "start_balance": None}
 
@@ -229,9 +231,26 @@ class SetupBot:
         return f"PLACED {'LIMIT ' if limit else ''}{want} {lots} @ {req['price']} SL {req['sl']} TP {req['tp']}"
 
     # ---- loop -------------------------------------------------------------------------------------------------------------
+    def _trail(self, info, tick):
+        """Stepped trailing stop (--trail): every poll, paper or demo positions."""
+        if not self.trailer:
+            return
+        try:
+            if self.dry_run:
+                p = self.state.get("open")
+                if p and self.trailer.paper(p, info, tick):
+                    self._save()
+                    log.info("PAPER trailing stop moved to %s", p["sl"])
+                    self.events.append(type="trail", mode="dry", dir=p["dir"], entry=p["entry"], sl=p["sl"], steps=self.trailer.text)
+            else:
+                self.trailer.live(self.mt5, self.symbol, self.magic, self.events)
+        except Exception:  # noqa: BLE001 - never let this stop the bot
+            log.exception("trailing stop check failed (will retry)")
+
     def step(self) -> str:
         m = self.mt5
         info, tick = m.symbol_info(self.symbol), m.symbol_info_tick(self.symbol)
+        self._trail(info, tick)
         df = self.fetch()
         bar = df.index[-1]
         if bar == self.last_bar:

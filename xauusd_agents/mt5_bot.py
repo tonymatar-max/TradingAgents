@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 
 import pandas as pd
 
+from .trail import Trailer
 from . import indicators as ind
 from .committee import Committee
 
@@ -36,13 +37,14 @@ class Mt5Bot:
                  sl_atr=1.5, tp_atr=3.0, max_daily_loss_pct=0.03, magic=26001, dry_run=True,
                  bars=500, deviation=30, news=None, htf_min=0, htf_tf="H4", htf_agents=None, fixed_lots=None, max_risk_pct=0.10,
                  server_utc_offset_hours=None, clock=time.time, logdir=None, describe=None, ai_review=None,
-                 lock_usd=0.0):
+                 lock_usd=0.0, trail=""):
         self.mt5, self.symbol, self.dry_run = mt5, symbol, dry_run
         self.tf = getattr(mt5, f"TIMEFRAME_{timeframe}")
         self.committee = committee or Committee()
         self.risk_pct, self.sl_atr, self.tp_atr = risk_pct, sl_atr, tp_atr
         self.max_daily_loss_pct, self.magic, self.bars, self.deviation = max_daily_loss_pct, magic, bars, deviation
         self.last_bar, self.news = None, news
+        self.trailer = Trailer(trail)   # stepped trailing stop in USD (--trail 100,50,20)
         self.lock_usd = float(lock_usd or 0)    # once a position is up this many USD, move its stop to lock that profit
         self.ai_review = ai_review              # optional AiReviewer: shadow (log only) or veto-only; fails open
         self.htf_min, self.htf_tf, self.htf_agents = htf_min, htf_tf, htf_agents
@@ -194,6 +196,21 @@ class Mt5Bot:
                 self.events.append(type="lock", mode="live", ticket=pos.ticket, dir="BUY" if buy else "SELL",
                                    entry=pos.price_open, sl=lock, usd=self.lock_usd, ok=ok)
 
+    def trail_stops(self):
+        if not self.trailer:
+            return
+        m = self.mt5
+        if self.paper is not None and self.paper.open:
+            info, tick = m.symbol_info(self.symbol), m.symbol_info_tick(self.symbol)
+            p = self.paper.open
+            if info is not None and tick is not None and self.trailer.paper(p, info, tick):
+                self.paper.open_position(p, self.paper.state["last_checked"])
+                log.info("PAPER trailing stop moved to %s", p["sl"])
+                if self.events:
+                    self.events.append(type="trail", mode="dry", dir=p["dir"], entry=p["entry"], sl=p["sl"], steps=self.trailer.text)
+        if self.paper is None:
+            self.trailer.live(m, self.symbol, self.magic, self.events)
+
     # ---- trading -----------------------------------------------------------
     def _apply_overrides(self):
         """Pick up portal edits (logs/settings.json): startup values + validated overrides. Never trust the file."""
@@ -260,6 +277,10 @@ class Mt5Bot:
             self.lock_profit()                  # every poll (~15 s), not only on new candles
         except Exception:  # noqa: BLE001 - never let this stop the bot
             log.exception("profit lock check failed (will retry)")
+        try:
+            self.trail_stops()
+        except Exception:  # noqa: BLE001 - never let this stop the bot
+            log.exception("trailing stop check failed (will retry)")
         status = self._step()
         if self.events and status != "waiting for new candle":
             if self._fresh:

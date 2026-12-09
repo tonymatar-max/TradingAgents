@@ -10,13 +10,14 @@ $BotsFile = Join-Path $Root "bots.json"
 $LocalFile = Join-Path $Root "bots.local.json"
 
 function Read-Local {
-    $l = @{ enabled = @{}; lots = @{}; extra = @(); live = $null; python = $null }
+    $l = @{ enabled = @{}; lots = @{}; trail = @{}; extra = @(); live = $null; python = $null }
     if (Test-Path $LocalFile) {
         $j = Get-Content $LocalFile -Raw | ConvertFrom-Json
         foreach ($p in $j.PSObject.Properties) {
             switch ($p.Name) {
                 "enabled" { $p.Value.PSObject.Properties | ForEach-Object { $l.enabled[$_.Name] = [bool]$_.Value } }
                 "lots"    { $p.Value.PSObject.Properties | ForEach-Object { $l.lots[$_.Name] = [double]$_.Value } }
+                "trail"   { $p.Value.PSObject.Properties | ForEach-Object { $l.trail[$_.Name] = [string]$_.Value } }
                 "extra"   { $l.extra = @($p.Value) }
                 "live"    { $l.live = [bool]$p.Value }
                 "python"  { $l.python = [string]$p.Value }
@@ -28,7 +29,7 @@ function Read-Local {
 }
 
 function Save-Local($l) {
-    [ordered]@{ enabled = $l.enabled; lots = $l.lots; extra = @($l.extra); live = $l.live; python = $l.python } |
+    [ordered]@{ enabled = $l.enabled; lots = $l.lots; trail = $l.trail; extra = @($l.extra); live = $l.live; python = $l.python } |
         ConvertTo-Json -Depth 5 | Set-Content -Encoding UTF8 $LocalFile
 }
 
@@ -39,12 +40,14 @@ function Get-Bots($l) {
     foreach ($b in $all) {
         $on = if ($l.enabled.ContainsKey($b.name)) { $l.enabled[$b.name] } else { [bool]$b.enabled }
         $b | Add-Member -NotePropertyName on -NotePropertyValue $on -Force
+        if ($l.trail -and $l.trail.ContainsKey($b.name)) { $b | Add-Member -NotePropertyName trail -NotePropertyValue $l.trail[$b.name] -Force }
     }
     $paper = @($cfg.paper_bots | Where-Object { $_ })
     foreach ($b in $paper) {
         $on = if ($l.enabled.ContainsKey($b.name)) { $l.enabled[$b.name] } else { [bool]$b.enabled }
         $b | Add-Member -NotePropertyName on -NotePropertyValue $on -Force
         if ($l.lots -and $l.lots.ContainsKey($b.name)) { $b | Add-Member -NotePropertyName lots -NotePropertyValue $l.lots[$b.name] -Force }   # set in the portal
+        if ($l.trail -and $l.trail.ContainsKey($b.name)) { $b | Add-Member -NotePropertyName trail -NotePropertyValue $l.trail[$b.name] -Force }
     }
     return @{ paper = $paper; threshold = $cfg.threshold; risk = $cfg.risk; lock_usd = $(if ($null -ne $cfg.lock_usd) { $cfg.lock_usd } else { 0 }); bots = $all }
 }
@@ -130,13 +133,14 @@ function Write-PaperLauncher($b, $py, $live) {
     if ($b.strategy) {           # rule-based setup bot (strategies.py): opt64 / sr
         $flags = "--strategy $($b.strategy) --symbol $($b.symbol) --timeframe $($b.timeframe) --magic $($b.magic) " +
                  "--logdir `"$logdir`" --log-file `"$logdir\bot.log`"" + $(if ($live -and $b.live) { " --live-orders" } else { "" }) +
-                 $(if ($b.lots) { " --lots $($b.lots)" } else { "" })
+                 $(if ($b.lots) { " --lots $($b.lots)" } else { "" }) + $(if ($b.trail) { " --trail $($b.trail)" } else { "" })
         return Write-Launcher $b.name $logdir "& `"$py`" -m xauusd_agents setupbot $flags"
     }
     $flags = "--symbol $($b.symbol) --timeframe $($b.timeframe) --risk $($b.risk) --stop-atr $($b.stop_atr) --magic $($b.magic) " +
              "--logdir `"$logdir`" --log-file `"$logdir\bot.log`"" + $(if ($live -and $b.live) { " --live-orders" } else { "" }) +
              $(if ($b.lots) { " --lots $($b.lots)" } else { "" }) + $(if ($b.exit) { " --exit $($b.exit)" } else { "" }) +
-             $(if ($b.swing_k) { " --swing-k $($b.swing_k) --swing-within $($b.swing_within)" } else { "" })
+             $(if ($b.swing_k) { " --swing-k $($b.swing_k) --swing-within $($b.swing_within)" } else { "" }) +
+             $(if ($b.trail) { " --trail $($b.trail)" } else { "" })
     return Write-Launcher $b.name $logdir "& `"$py`" -m xauusd_agents vwapbot $flags"
 }
 
@@ -149,20 +153,28 @@ function Install-PaperBot($b, $py, $live) {
 # with the new flags.
 function Update-PaperBot($b, $py, $live) {
     Write-PaperLauncher $b $py $live | Out-Null
+    Restart-BotPython $b
+}
+
+function Restart-BotPython($b) {
     $all = @(Get-CimInstance Win32_Process)
     $loops = @($all | Where-Object { $_.CommandLine -like "*scripts\services\run_$($b.name.ToLower()).ps1*" })
     $kids = @($all | Where-Object { $p = $_.ParentProcessId; $loops | Where-Object { $_.ProcessId -eq $p } })
     $kids | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-    if ($loops.Count -eq 0) { Write-Host "Saved. The bot is not running; it uses the new lots when it starts." }
-    else { Write-Host "Saved. $($b.name) restarts with the new lots within 30 seconds." }
+    if ($loops.Count -eq 0) { Write-Host "Saved. The bot is not running; it uses the new settings when it starts." }
+    else { Write-Host "Saved. $($b.name) restarts with the new settings within 30 seconds." }
 }
 
-function Install-Bot($b, $cfg, $py, $live) {
+function Write-BotLauncher($b, $cfg, $py, $live) {
     $logdir = Join-Path $Root $b.logdir
     $thr = if ($b.threshold) { $b.threshold } else { $cfg.threshold }      # per-bot votes, e.g. GoldV2 10/10
     $flags = "--symbol $($b.symbol) --timeframe H1 --threshold $thr --sl-atr $($b.sl_atr) --tp-atr $($b.tp_atr) " +
              $(if ($b.htf_min) { "--htf-min $($b.htf_min) " } else { "" }) +
-             "--risk $($cfg.risk) --lock-profit $($cfg.lock_usd) --magic $($b.magic) --logdir `"$logdir`" --log-file `"$logdir\bot.log`"" + $(if ($live) { " --live-orders" } else { "" })
-    $launcher = Write-Launcher $b.name $logdir "& `"$py`" -m xauusd_agents mt5 $flags"
-    Register-Svc $b.name $launcher $b.on $true
+             "--risk $($cfg.risk) --lock-profit $($cfg.lock_usd) --magic $($b.magic) --logdir `"$logdir`" --log-file `"$logdir\bot.log`"" + $(if ($live) { " --live-orders" } else { "" }) +
+             $(if ($b.trail) { " --trail $($b.trail)" } else { "" })
+    return Write-Launcher $b.name $logdir "& `"$py`" -m xauusd_agents mt5 $flags"
+}
+
+function Install-Bot($b, $cfg, $py, $live) {
+    Register-Svc $b.name (Write-BotLauncher $b $cfg $py $live) $b.on $true
 }

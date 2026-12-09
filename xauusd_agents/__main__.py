@@ -42,6 +42,7 @@ def main():
     p.add_argument("--stop-atr", type=float, default=1.5, help="vwapbot: safety stop in ATR(14) multiples")
     p.add_argument("--exit", default="cross", choices=["cross", "signal"], help="vwapbot: close when the EMA crosses the VWAP (cross) or on the opposite signal")
     p.add_argument("--strategy", choices=["opt64", "sr"], help="setupbot: opt64 (USTEC M15 long only) or sr (XAGUSD M30, H4 levels)")
+    p.add_argument("--trail", default="", help="mt5/vwapbot/setupbot: stepped trailing stop in USD, e.g. 100,50,20 (trail $100, then $50 once up $100, $20 once up $200); empty = off")
     p.add_argument("--swing-k", type=int, default=0, help="vwapbot: also need a close beyond the last swing high/low (pivot with k candles each side); 0 = off")
     p.add_argument("--swing-within", type=int, default=3, help="vwapbot: the swing break must be within this many candles of the cross")
     p.add_argument("--commission", type=float, default=11.0, help="vwapbot: paper commission in USD per lot, round trip")
@@ -346,7 +347,7 @@ def main():
             handlers.append(TimedRotatingFileHandler(a.log_file, when="midnight", backupCount=60, encoding="utf-8"))
         logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", handlers=handlers)
         SetupBot(mt5, a.strategy, a.symbol, a.timeframe, lots=a.lots, risk_pct=a.risk, magic=a.magic,
-                 logdir=a.logdir or f"logs_setup_{a.strategy}", dry_run=not a.live_orders).run()
+                 logdir=a.logdir or f"logs_setup_{a.strategy}", dry_run=not a.live_orders, trail=a.trail).run()
         return
 
     if a.cmd == "vwapbot":
@@ -366,7 +367,7 @@ def main():
         logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", handlers=handlers)
         VwapPaperBot(mt5, a.symbol, a.timeframe, risk_pct=a.risk, stop_atr=a.stop_atr, logdir=a.logdir,
                      commission_per_lot=a.commission, dry_run=not a.live_orders, magic=a.magic,
-                     lots=a.lots, exit=a.exit, swing_k=a.swing_k, swing_within=a.swing_within).run()
+                     lots=a.lots, exit=a.exit, swing_k=a.swing_k, swing_within=a.swing_within, trail=a.trail).run()
         return
 
     if a.cmd == "mt5":
@@ -395,8 +396,8 @@ def main():
                sl_atr=a.sl_atr, tp_atr=a.tp_atr, magic=a.magic,
                htf_min=a.htf_min, htf_tf=a.htf_tf, server_utc_offset_hours=a.server_utc_offset, logdir=a.logdir,
                describe={"timeframe": a.timeframe, "threshold": a.threshold, "sl_atr": a.sl_atr, "tp_atr": a.tp_atr,
-                         "htf_min": a.htf_min, "news": bool(a.news), "ai_review": a.ai_review, "lots": a.lots, "risk": a.risk, "magic": a.magic, "lock_usd": a.lock_profit},
-               fixed_lots=a.lots, max_risk_pct=0.10 if a.max_risk is None else a.max_risk, dry_run=not a.live_orders, lock_usd=a.lock_profit).run()
+                         "htf_min": a.htf_min, "news": bool(a.news), "ai_review": a.ai_review, "lots": a.lots, "risk": a.risk, "magic": a.magic, "lock_usd": a.lock_profit, "trail": a.trail},
+               fixed_lots=a.lots, max_risk_pct=0.10 if a.max_risk is None else a.max_risk, dry_run=not a.live_orders, lock_usd=a.lock_profit, trail=a.trail).run()
         return
 
     df = synthetic_xauusd() if a.cmd == "demo" else load_csv(a.csv)

@@ -169,6 +169,7 @@ import re
 import subprocess
 
 SYMBOL_RE = re.compile(r"^[A-Za-z0-9._#]{2,20}$")
+TRAIL_RE = re.compile(r"^\d{1,5}(\.\d{1,2})?(,\d{1,5}(\.\d{1,2})?){0,4}$")
 NAME_RE = re.compile(r"^[A-Za-z0-9]{1,20}$")
 
 
@@ -254,6 +255,13 @@ class Handler(BaseHTTPRequestHandler):
                 if not 0 <= lots <= 1:
                     raise ValueError("lot size must be between 0 (risk sizing) and 1")
                 data = self.toggle(self.root, ["-Name", name, "-Lots", f"{lots:.2f}"])
+            elif req.get("action") == "trail":
+                name, steps = str(req.get("name", "")), str(req.get("trail", "")).replace(" ", "")
+                if not NAME_RE.match(name):
+                    raise ValueError("bad name")
+                if steps and not TRAIL_RE.match(steps):
+                    raise ValueError("trailing stop: up to 5 dollar amounts like 100,50,20 (empty = off)")
+                data = self.toggle(self.root, ["-Name", name, "-Trail", steps])
             elif req.get("action") == "add":
                 sym = str(req.get("symbol", "")).strip()
                 sl, tp = float(req.get("sl_atr", 1.5)), float(req.get("tp_atr", 2.0))
