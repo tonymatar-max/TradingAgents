@@ -67,6 +67,12 @@ class Signals(unittest.TestCase):
         _, vwap = vb.lines(df)
         self.assertEqual(list(vwap), [10, 50])
 
+    def test_vwap_price_is_ohlc4(self):
+        df = pd.DataFrame({"open": [10.0], "high": [14.0], "low": [8.0], "close": [12.0], "tick_volume": [5]},
+                          index=pd.DatetimeIndex(["2026-12-08 00:00"]))
+        _, vwap = vb.lines(df)
+        self.assertEqual(float(vwap.iloc[0]), 11.0)          # (10+14+8+12)/4, not (14+8+12)/3 = 11.33
+
 
 class PaperBot(unittest.TestCase):
     def setUp(self):

@@ -28,8 +28,13 @@ log = logging.getLogger("vwapbot")
 
 
 def lines(df: pd.DataFrame):
-    """9 EMA of the close and the daily VWAP (typical price weighted by tick volume, reset each broker day)."""
-    tp = (df["high"] + df["low"] + df["close"]) / 3
+    """9 EMA of the close and the daily VWAP (price weighted by tick volume, reset each broker day).
+
+    The price is (O+H+L+C)/4. Until 2026-12-11 it was (H+L+C)/3; the 2026 real-tick test favoured /4 only slightly
+    (VwapM5 +$14.5k -> +$15.4k, VwapM3Swing +$10.6k -> +$11.5k), so treat it as an unproven demo trial.
+    To go back, use the (H+L+C)/3 line below."""
+    tp = (df["open"] + df["high"] + df["low"] + df["close"]) / 4
+    # tp = (df["high"] + df["low"] + df["close"]) / 3   # previous formula
     v = df["tick_volume"].clip(lower=1)
     day = df.index.normalize()
     vwap = (tp * v).groupby(day).cumsum() / v.groupby(day).cumsum()
