@@ -239,6 +239,20 @@ class PaperBot(unittest.TestCase):
         self.assertIn("closed BUY (CROSS)", out)
         self.assertEqual(m.sent[1]["position"], 7)
 
+    def test_ema_exit_closes_on_candle_close_below_ema(self):
+        m = FakeMT5(list(np.linspace(2000, 2030, 200)) + [2030])
+        bot = vb.VwapPaperBot(m, logdir=self.dir, clock=lambda: m.rows[-1][0] + 60, dry_run=False, lots=0.05, exit="ema")
+        bot.connect()
+        bot.step()
+        m.positions = [NS(ticket=7, magic=26101, type=0, volume=0.05, price_open=2030.1, profit=5.0)]
+        t = m.rows[-1][0]
+        m.rows.append((t + 180, 2031, 2032, 2030.5, 2031.5, 100)); m.bid = 2031.5      # still above the EMA: hold
+        self.assertIn("holding BUY", bot.step())
+        m.rows.append((t + 360, 2031, 2031.2, 2026, 2027, 100)); m.bid = 2027          # closes below the EMA, EMA still above VWAP
+        m.rows.append((t + 540, 2027, 2027.5, 2026.5, 2027, 100))                     # next candle forming: the one above is now closed
+        self.assertIn("closed BUY (EMA)", bot.step())
+        self.assertEqual(m.sent[-1]["position"], 7)
+
     def test_demo_orders_refuse_real_account(self):
         with self.assertRaises(RuntimeError):
             vb.VwapPaperBot(FakeMT5([2000] * 200, mode=2), logdir=self.dir, dry_run=False).connect()

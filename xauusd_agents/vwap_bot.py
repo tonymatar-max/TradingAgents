@@ -98,8 +98,8 @@ class VwapPaperBot:
     def __init__(self, mt5, symbol="XAUUSD", timeframe="M3", risk_pct=0.005, stop_atr=1.5, logdir="logs_vwap",
                  commission_per_lot=11.0, bars=1500, clock=time.time, dry_run=True, magic=26101, deviation=30,
                  lots=None, exit="cross", swing_k=0, swing_within=3, trail=""):
-        if exit not in ("cross", "signal"):
-            raise ValueError("exit must be 'cross' or 'signal'")
+        if exit not in ("cross", "signal", "ema"):
+            raise ValueError("exit must be 'cross', 'signal' or 'ema'")
         self.fixed_lots, self.exit = (lots or None), exit
         self.swing_k, self.swing_within = int(swing_k or 0), int(swing_within)
         self.mt5, self.symbol, self.timeframe = mt5, symbol, timeframe
@@ -135,7 +135,7 @@ class VwapPaperBot:
             self.state["balance"] = self.state["start_balance"] = float(acc.balance)
         self._save()
         log.info(("PAPER ONLY (no orders)" if self.dry_run else f"DEMO ORDERS, magic {self.magic}") + ": %s %s, VWAP + 9 EMA, %s, exit on %s, one trade per cross%s, stop %.1f ATR, paper balance %.2f",
-                 self.symbol, self.timeframe, self._size_text(), "EMA/VWAP cross" if self.exit == "cross" else "opposite signal",
+                 self.symbol, self.timeframe, self._size_text(), {"cross": "EMA/VWAP cross", "signal": "opposite signal", "ema": "candle close beyond the EMA"}[self.exit],
                  f", needs a swing break (k={self.swing_k}) within {self.swing_within} candles" if self.swing_k else "", self.stop_atr, self.state["balance"])
 
     def _save(self):
@@ -214,21 +214,28 @@ class VwapPaperBot:
             self.state["traded_cross"] = cross_id
             self._save()
 
-    def _exit_due(self, held_dir, sig, side):
+    def _exit_due(self, held_dir, sig, side, ema_side=0):
+        """ema_side: +1 if the last closed candle closed above the 9 EMA, -1 below (exit="ema": a buy closes when a candle
+        closes below the EMA, a sell when it closes above)."""
         d = 1 if held_dir == "BUY" else -1
+        if self.exit == "ema":
+            return ema_side == -d
         return side == -d if self.exit == "cross" else sig == -d
 
-    def _live_decide(self, sig, side, cross_id, df, bar, info, tick) -> str:
+    def _reason(self):
+        return {"cross": "CROSS", "signal": "REVERSE", "ema": "EMA"}[self.exit]
+
+    def _live_decide(self, sig, side, cross_id, df, bar, info, tick, ema_side=0) -> str:
         m = self.mt5
         want = "BUY" if sig == 1 else "SELL"
         pos = self.live_position()
         note = ""
         if pos is not None:
             held = "BUY" if pos.type == m.POSITION_TYPE_BUY else "SELL"
-            if not self._exit_due(held, sig, side):
+            if not self._exit_due(held, sig, side, ema_side):
                 self._mark_cross(cross_id)        # a trade we hold (even one from before an update) uses up this cross
                 return f"holding {held}" + (f" ({want} signal)" if sig else "")
-            reason = "CROSS" if self.exit == "cross" else "REVERSE"
+            reason = self._reason()
             ok, res = self._send({"position": pos.ticket, "volume": pos.volume,
                                   "type": m.ORDER_TYPE_SELL if held == "BUY" else m.ORDER_TYPE_BUY,
                                   "price": tick.bid if held == "BUY" else tick.ask})
@@ -326,16 +333,18 @@ class VwapPaperBot:
             return "stale candle (market closed?) - skipped"
         sig = int(signals(df).iloc[-1])
         side, cross_id = cross_state(df)
+        ema_line = lines(df)[0]
+        ema_side = 1 if df["close"].iloc[-1] > ema_line.iloc[-1] else -1 if df["close"].iloc[-1] < ema_line.iloc[-1] else 0
         if not self.dry_run:
-            return self._live_decide(sig, side, cross_id, df, bar, info, tick)
+            return self._live_decide(sig, side, cross_id, df, bar, info, tick, ema_side)
         self.check_stop(tick, info, df)
         p = self.state["open"]
         note = ""
         if p:
-            if not self._exit_due(p["dir"], sig, side):
+            if not self._exit_due(p["dir"], sig, side, ema_side):
                 self._mark_cross(cross_id)
                 return f"holding {p['dir']}"
-            reason = "CROSS" if self.exit == "cross" else "REVERSE"
+            reason = self._reason()
             self._close(tick.bid if p["dir"] == "BUY" else tick.ask, reason, info, bar)
             note = f"closed {p['dir']} ({reason}); "
         if not sig:

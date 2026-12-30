@@ -40,7 +40,7 @@ def main():
     p.add_argument("--ai-model", default="auto", help="model id for --ai-review")
     p.add_argument("--lock-profit", type=float, default=0.0, help="mt5: once a position is up this many USD, move its stop to lock that profit (target unchanged; 0 = off)")
     p.add_argument("--stop-atr", type=float, default=1.5, help="vwapbot: safety stop in ATR(14) multiples")
-    p.add_argument("--exit", default="cross", choices=["cross", "signal"], help="vwapbot: close when the EMA crosses the VWAP (cross) or on the opposite signal")
+    p.add_argument("--exit", default="cross", choices=["cross", "signal", "ema"], help="vwapbot: close when the EMA crosses the VWAP (cross), on the opposite signal, or when a candle closes beyond the EMA against the trade (ema)")
     p.add_argument("--strategy", choices=["opt64", "sr"], help="setupbot: opt64 (USTEC M15 long only) or sr (XAGUSD M30, H4 levels)")
     p.add_argument("--trail", default="", help="mt5/vwapbot/setupbot: stepped trailing stop in USD, e.g. 100,50,20 (trail $100, then $50 once up $100, $20 once up $200) or 20,50@200,100@400 (step starts at the profit after @); empty = off")
     p.add_argument("--swing-k", type=int, default=0, help="vwapbot: also need a close beyond the last swing high/low (pivot with k candles each side); 0 = off")
